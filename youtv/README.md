@@ -27,7 +27,7 @@ No extension source, test, or packaging workflow is copied into this folder. The
 - No native libraries or large media files; uses the device's existing Android System WebView and hardware video decoder.
 - Search results are capped to 12 to keep memory and network use modest on 1 GB RAM.
 
-See [`docs/DEVICE_SPEC.md`](docs/DEVICE_SPEC.md) for the uploaded report summary and [`docs/OAUTH_PERSONAL.md`](docs/OAUTH_PERSONAL.md) for the Google Cloud setup.
+See [`docs/DEVICE_SPEC.md`](docs/DEVICE_SPEC.md) for the uploaded report summary, [`docs/OAUTH_PERSONAL.md`](docs/OAUTH_PERSONAL.md) for the Google Cloud setup, and [`docs/FLICKY.md`](docs/FLICKY.md) for installing from Youtv's self-hosted F-Droid-compatible repository in Flicky.
 
 ## Configure Google Cloud (one time)
 

@@ -254,20 +254,40 @@ test('releases are Pages-only: no release tags and no GitHub Releases', () => {
     assert.doesNotMatch(text, /github\.ref_name|head_branch == \\?"\$TAG/, 'no workflow may resolve a tag');
     assert.doesNotMatch(text, /gh release|softprops\/action-gh-release|actions\/create-release/, 'no GitHub Releases');
   }
-  // Merging to main publishes; a manual run can target any branch (verified: Pages accepts it).
-  assert.match(publish, /on:\n  push:\n    branches: \[main\]\n  workflow_dispatch:/);
+  // Yousub and Youtv publications share the same Pages deployment.
+  assert.match(publish, /on:\n  push:\n    branches: \[main, youtv\]\n  workflow_dispatch:/);
   // The version comes from manifest.json, and an unchanged version is not redeployed.
   assert.doesNotMatch(publish, /github\.ref == 'refs\/heads\/main'/);
   assert.match(publish, /uses: \.\/\.github\/workflows\/build-extension\.yml/);
   // Without this the called workflow cannot see YOUSUB_CRX_PRIVATE_KEY / GPG secrets.
   assert.match(publish, /secrets: inherit/);
-  assert.match(publish, /needs: build/);
+  assert.match(publish, /needs: \[build, build-youtv\]/);
+  assert.match(publish, /continue-on-error: true/);
+  assert.match(publish, /if: always\(\) && needs\.build\.result == 'success'/);
+  assert.match(publish, /steps\.youtv-repo-status\.outputs\.ready/);
+  assert.match(publish, /retain-youtv-repo\.py/);
   assert.match(publish, /already/);
   assert.match(build, /on:\n  workflow_call:\n  workflow_dispatch:/);
   // The publish job receives its artifact from the build job of the same run, falling back to
   // this run's id when the reusable workflow does not expose its own.
   assert.match(publish, /run_id="\$\{\{ needs\.build\.outputs\.run_id \|\| github\.run_id \}\}"/);
   assert.match(publish, /gh run download "\$run_id"/);
+});
+
+test('Youtv has a signed F-Droid path without coupling APT publication to its build', () => {
+  const publish = fs.readFileSync('.github/workflows/publish-apt.yml', 'utf8');
+  const metadata = fs.readFileSync('youtv/fdroid/metadata/com.patrickbuhagiar.youtv.yml', 'utf8');
+  const retention = fs.readFileSync('.github/scripts/retain-youtv-repo.py', 'utf8');
+  assert.match(publish, /YOUTV_RELEASE_KEYSTORE_BASE64: \$\{\{ secrets\.YOUTV_RELEASE_KEYSTORE_BASE64 \}\}/);
+  assert.match(publish, /fdroidserver==2\.4\.6/);
+  assert.match(publish, /fdroid\" update --clean --pretty --rename-apks/);
+  assert.match(publish, /repo\/index-v1\.jar/);
+  assert.match(publish, /repo\/index-v2\.json/);
+  assert.match(publish, /repo-key-fingerprint\.txt/);
+  assert.match(metadata, /^AntiFeatures:\n  NonFreeNet:/m);
+  assert.match(metadata, /^Categories:\n  - Multimedia$/m);
+  assert.match(retention, /hashlib\.sha256\(contents/);
+  assert.match(retention, /Unsafe path in F-Droid index/);
 });
 
 test('the build workflow signs the CRX and does not publish a GitHub Release', () => {

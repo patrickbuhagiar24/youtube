@@ -7,17 +7,16 @@ This repository holds **two different projects**:
 | **Yousub** | Chrome extension (Manifest V3) that marks videos and channels you are **not subscribed to** across YouTube. | Repository root (`manifest.json`, `background.js`, `content/`, `popup/`, …) |
 | **Youtv** | Android app — a lightweight YouTube player for low-end Android TV boxes (Amlogic p291, Android 9 / API 28, 1 GB RAM, 32-bit), using OAuth 2.0 with a Google Cloud **Personal** audience. | [`youtv/`](youtv/README.md) |
 
-The Yousub documentation below is unchanged. For the Android player, start at
-[`youtv/README.md`](youtv/README.md); the target-device specification and the
-step-by-step Personal-audience OAuth setup are in
-[`youtv/docs/DEVICE_SPEC.md`](youtv/docs/DEVICE_SPEC.md) and
-[`youtv/docs/OAUTH_PERSONAL.md`](youtv/docs/OAUTH_PERSONAL.md).
+The Yousub documentation below is unchanged. For Android, start at
+[`youtv/README.md`](youtv/README.md). Device constraints, personal OAuth setup,
+and Flicky installation instructions are in
+[`youtv/docs/DEVICE_SPEC.md`](youtv/docs/DEVICE_SPEC.md),
+[`youtv/docs/OAUTH_PERSONAL.md`](youtv/docs/OAUTH_PERSONAL.md), and
+[`youtv/docs/FLICKY.md`](youtv/docs/FLICKY.md).
 
-> **Branch note.** This Arena worktree is `arena/61304d3a-youtube`, based on the
-> former `youtv` tip; it is not the fixed `youtv` branch. The Android app is in
-> `youtv/` so both projects coexist. Merge this work into `youtv` when ready.
-> Yousub's extension source, tests, and packaging workflows remain at the root;
-> this repository index and `.gitignore` now also describe the Android project.
+To open Youtv in Android Studio, clone the `youtv` branch and open the
+`youtv/` directory inside the clone. The self-hosted Flicky repository requires
+a stable release keystore and GitHub Actions secrets before its first publish.
 
 ---
 
