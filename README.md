@@ -266,9 +266,9 @@ nor the development dependencies reach the CRX, the ZIP or the `.deb`.
 
 **No version tags and no GitHub Releases**; GitHub Pages is the only channel.
 
-- Merging into `main` runs **Publish signed APT repository**, which calls **Build signed Yousub
-  extension** and deploys the signed repository to Pages in the same run. It can also be started by
-  hand from the Actions tab.
+- Merging into `yousub` (the default branch) runs **Publish signed APT repository**, which calls
+  **Build signed Yousub extension** and deploys the signed repository to Pages in the same run. It can
+  also be started by hand from the Actions tab.
 - The build signs a CRX3 with the secret `YOUSUB_CRX_PRIVATE_KEY`, writes the public key into the
   manifest of an unpacked ZIP, and builds an extension-only Debian package that registers the CRX. The
   run uploads the CRX, ZIP, `.deb`, PEM and `checksums.txt` as the `yousub-extension` artifact.

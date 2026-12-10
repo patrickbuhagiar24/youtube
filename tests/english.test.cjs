@@ -276,10 +276,11 @@ test('releases are Pages-only: no release tags and no GitHub Releases', () => {
     assert.doesNotMatch(text, /github\.ref_name|head_branch == \\?"\$TAG/, 'no workflow may resolve a tag');
     assert.doesNotMatch(text, /gh release|softprops\/action-gh-release|actions\/create-release/, 'no GitHub Releases');
   }
-  // Merging to main publishes; a manual run can target any branch (verified: Pages accepts it).
-  assert.match(publish, /on:\n {2}push:\n {4}branches: \[main\]\n {2}workflow_dispatch:/);
+  // Merging to yousub publishes (the repository default branch, once called main); a manual run
+  // can target any branch, which Pages accepts.
+  assert.match(publish, /on:\n {2}push:\n {4}branches: \[yousub\]\n {2}workflow_dispatch:/);
   // The version comes from manifest.json, and an unchanged version is not redeployed.
-  assert.doesNotMatch(publish, /github\.ref == 'refs\/heads\/main'/);
+  assert.doesNotMatch(publish, /github\.ref == 'refs\/heads\/(main|yousub)'/);
   assert.match(publish, /uses: \.\/\.github\/workflows\/build-extension\.yml/);
   // Without this the called workflow cannot see YOUSUB_CRX_PRIVATE_KEY / GPG secrets.
   assert.match(publish, /secrets: inherit/);
