@@ -1,3 +1,26 @@
+# YouTube — two projects
+
+This repository holds **two different projects**:
+
+| Project | What it is | Where |
+| --- | --- | --- |
+| **Yousub** | Chrome extension (Manifest V3) that marks videos and channels you are **not subscribed to** across YouTube. | Repository root (`manifest.json`, `background.js`, `content/`, `popup/`, …) |
+| **Youtv** | Android app — a lightweight YouTube player for low-end Android TV boxes (Amlogic p291, Android 9 / API 28, 1 GB RAM, 32-bit), using OAuth 2.0 with a Google Cloud **Personal** audience. | [`youtv/`](youtv/README.md) |
+
+The Yousub documentation below is unchanged. For the Android player, start at
+[`youtv/README.md`](youtv/README.md); the target-device specification and the
+step-by-step Personal-audience OAuth setup are in
+[`youtv/docs/DEVICE_SPEC.md`](youtv/docs/DEVICE_SPEC.md) and
+[`youtv/docs/OAUTH_PERSONAL.md`](youtv/docs/OAUTH_PERSONAL.md).
+
+> **Branch note.** This Arena worktree is `arena/61304d3a-youtube`, based on the
+> former `youtv` tip; it is not the fixed `youtv` branch. The Android app is in
+> `youtv/` so both projects coexist. Merge this work into `youtv` when ready.
+> Yousub's extension source, tests, and packaging workflows remain at the root;
+> this repository index and `.gitignore` now also describe the Android project.
+
+---
+
 # Yousub
 
 A Chrome extension (Manifest V3) that marks videos and channels you are **not subscribed to** across YouTube, so you can see at a glance what you are missing. All interface text is in English. It is installed from the signed APT repository below.

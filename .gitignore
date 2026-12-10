@@ -16,3 +16,14 @@
 /.venv/
 __pycache__/
 *.pyc
+
+# Youtv Android build output and local SDK paths. The Gradle wrapper jar is versioned.
+/youtv/.gradle/
+/youtv/build/
+/youtv/app/build/
+/youtv/local.properties
+/youtv/*.apk
+/youtv/*.aab
+*.iml
+.idea/
+.DS_Store
