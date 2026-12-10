@@ -237,6 +237,9 @@ jobs:
       pages: write
       id-token: write
     steps:
+      - name: Check out the publisher scripts
+        uses: actions/checkout@v7
+
       - name: Install repository tools
         run: |
           sudo apt-get update
