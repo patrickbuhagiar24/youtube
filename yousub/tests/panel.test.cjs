@@ -16,7 +16,7 @@ function jsdomModule() {
   try {
     return require('jsdom');
   } catch {
-    throw new Error('jsdom is missing: run "npm install" once (the extension itself has no dependencies)');
+    throw new Error('jsdom is missing: run "npm ci" once (the extension itself has no dependencies)');
   }
 }
 

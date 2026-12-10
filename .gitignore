@@ -1,21 +1,31 @@
 # Local credentials and extension signing keys must never be committed.
 /service-account.json
-/yousub.pem
+/yousub/service-account.json
+/yousub/yousub.pem
 *.private.asc
 *.pem
 *.key
+*.jks
+*.keystore
 .env
 .env.*
 
-# Test tooling output. package.json and package-lock.json are intentionally kept:
-# the side-panel tests need jsdom and CI installs it with "npm ci".
-/.cache/
-/dist/
-/artifacts/
+# Test dependencies and generated outputs for the two projects.
 /node_modules/
+/yousub/node_modules/
+/.cache/
+/yousub/.cache/
+/dist/
+/yousub/dist/
+/artifacts/
+/yousub/artifacts/
+/release/
+/site/
 /.venv/
 __pycache__/
 *.pyc
+*.crx
+*.deb
 
 # Youtv Android build output and local SDK paths. The Gradle wrapper jar is versioned.
 /youtv/.gradle/
@@ -25,8 +35,6 @@ __pycache__/
 /youtv/fdroid/repo/
 /youtv/fdroid/config.yml
 /youtv/fdroid/keystore.*
-*.jks
-*.keystore
 /youtv/*.apk
 /youtv/*.aab
 *.iml

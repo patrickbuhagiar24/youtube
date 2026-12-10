@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Copy the live Youtv F-Droid repository into the next combined Pages site.
+"""Copy the live Youtv F-Droid repository into a new Pages deployment.
 
 Used when the optional signed Youtv build is unavailable. The APKs and indexes
-remain byte-for-byte unchanged so a Yousub-only Pages update cannot remove the
-repository that Flicky users have already configured.
+remain byte-for-byte unchanged so a deployment without a new signed APK cannot
+remove the repository that Flicky users have already configured.
 """
 
 from __future__ import annotations

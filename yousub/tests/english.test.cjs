@@ -21,11 +21,8 @@ test('the display name is "Yousub" and internal identifiers stay unchanged', () 
   const html = fs.readFileSync('popup/popup.html', 'utf8');
   assert.match(html, /<title>Yousub<\/title>/);
   assert.match(html, /<h1>Yousub<\/h1>/);
-  // User-facing text only: code identifiers (YOUSUB.*, YOUSUB_CRX_PRIVATE_KEY) and package paths keep their names.
-  // Documentation and package descriptions are user-facing prose; code identifiers such as
-  // YOUSUB.DRIVE_FILE and YOUSUB_CRX_PRIVATE_KEY keep their original spelling.
-  const userFacing = [fs.readFileSync('debian/control', 'utf8'), fs.readFileSync('debian/copyright', 'utf8'),
-    fs.readFileSync('README.md', 'utf8')].join('\n');
+  // User-facing documentation is English; code identifiers retain their original spelling.
+  const userFacing = fs.readFileSync('README.md', 'utf8');
   assert.doesNotMatch(userFacing, /\bYOUSUB\b/);
   assert.match(fs.readFileSync('shared.js', 'utf8'), /var YOUSUB = Object\.freeze/);
   assert.match(fs.readFileSync('YouTube.json', 'utf8'), /"application": "Yousub"/);
@@ -52,27 +49,6 @@ test('the project contains no CLI program or native messaging host', () => {
   }
 });
 
-test('the Debian package only registers the signed CRX', () => {
-  const control = fs.readFileSync('debian/control', 'utf8');
-  assert.match(control, /^Package: yousub$/m);
-  assert.doesNotMatch(control, /Depends:.*python/);
-  const postinst = fs.readFileSync('debian/postinst', 'utf8');
-  const postrm = fs.readFileSync('debian/postrm', 'utf8');
-  for (const script of [postinst, postrm]) {
-    assert.doesNotMatch(script, /python3|openssl|native|cli/);
-    assert.match(script, /\/usr\/share\/google-chrome\/extensions/);
-    assert.match(script, /\/etc\/chromium\/extensions/);
-  }
-  assert.match(postinst, /yousub-id\.txt/);
-  const workflow = fs.readFileSync('.github/workflows/build-extension.yml', 'utf8');
-  assert.match(workflow, /dpkg-deb --root-owner-group/);
-  assert.match(workflow, /yousub_\${VERSION}_all\.deb/);
-  assert.match(workflow, /yousub_\*\.deb/);
-  assert.match(workflow, /usr\/share\/google-chrome\/extensions/);
-  assert.match(workflow, /usr\/share\/chromium\/extensions/);
-  assert.match(workflow, /yousub-id\.txt/);
-});
-
 test('manifest describes the Chrome extension and declares every asset', () => {
   const manifest = JSON.parse(fs.readFileSync('manifest.json', 'utf8'));
   assert.equal(manifest.manifest_version, 3);
@@ -97,7 +73,7 @@ test('the side panel removes the saved-configuration button and its wiring', () 
   assert.doesNotMatch(js, /driveClearBtn|driveClear/);
   assert.doesNotMatch(background, /driveClear|clearDriveSettings|config-store\.js/);
   assert.ok(!fs.existsSync('config-store.js'), 'the folder-handle store existed only for that button');
-  const build = fs.readFileSync('.github/workflows/build-extension.yml', 'utf8');
+  const build = fs.readFileSync('../.github/workflows/build-extension.yml', 'utf8');
   assert.doesNotMatch(build, /config-store\.js/);
 });
 
@@ -213,10 +189,10 @@ test('configuration is one cached file, not a folder scan', () => {
   assert.doesNotMatch(html + js, /showDirectoryPicker|YousubFolder|folder-config/);
   assert.equal(fs.existsSync('folder-config.js'), false);
   assert.ok(fs.existsSync('config-file.js'), 'the file loader exists');
-  const build = fs.readFileSync('.github/workflows/build-extension.yml', 'utf8');
+  const build = fs.readFileSync('../.github/workflows/build-extension.yml', 'utf8');
   assert.match(build, /config-file\.js/);
   assert.doesNotMatch(build, /folder-config\.js/);
-  const ci = fs.readFileSync('.github/workflows/ci.yml', 'utf8');
+  const ci = fs.readFileSync('../.github/workflows/ci.yml', 'utf8');
   assert.match(ci, /config-file\.js/);
   // The file format has its own guard.
   const loader = fs.readFileSync('config-file.js', 'utf8');
@@ -224,79 +200,70 @@ test('configuration is one cached file, not a folder scan', () => {
   assert.match(loader, /version: VERSION/);
 });
 
-test('the APT repository workflow is signed and deployed through Pages', () => {
-  const text = fs.readFileSync('.github/workflows/publish-apt.yml', 'utf8');
-  assert.match(text, /GPG_PRIVATE_KEY: \$\{\{ secrets\.GPG_PRIVATE_KEY \}\}/);
-  assert.match(text, /GPG_PASSPHRASE: \$\{\{ secrets\.GPG_PASSPHRASE \}\}/);
-  assert.match(text, /Suites: stable/);
-  // One suite only: "stonking" was an alias and is gone.
-  assert.match(text, /for suite in \('stable',\):/);
-  assert.match(text, /for suite in stable; do/);
-  assert.doesNotMatch(text, /stonking/);
-  assert.match(text, /Signed-By: \/etc\/apt\/keyrings\/yousub\.gpg/);
-  assert.match(text, /actions\/deploy-pages/);
-  assert.match(text, /gpgv --keyring/);
-  assert.doesNotMatch(text, /Trusted: yes/);
-  const readme = fs.readFileSync('README.md', 'utf8');
-  assert.match(readme, /^## Install from the APT repository$/m);
-  assert.match(readme, /patrickbuhagiar24\.github\.io\/youtube\/yousub\.sources/);
-  assert.doesNotMatch(readme, /github\.com\/patrickbuhagiar24\/youtube\/releases/);
-  assert.match(text, /gh run download/);
-  assert.match(text, /sha256sum -c checksums\.txt/);
-  assert.doesNotMatch(text, /gh release/);
-});
-
-test('releases are Pages-only: no release tags and no GitHub Releases', () => {
-  const publish = fs.readFileSync('.github/workflows/publish-apt.yml', 'utf8');
-  const build = fs.readFileSync('.github/workflows/build-extension.yml', 'utf8');
-  for (const text of [publish, build]) {
-    assert.doesNotMatch(text, /tags: \['v\*'\]/, 'no workflow may trigger on version tags');
-    assert.doesNotMatch(text, /github\.ref_name|head_branch == \\?"\$TAG/, 'no workflow may resolve a tag');
-    assert.doesNotMatch(text, /gh release|softprops\/action-gh-release|actions\/create-release/, 'no GitHub Releases');
+test('Yousub source is isolated in its own project folder', () => {
+  assert.ok(fs.existsSync('manifest.json'));
+  assert.ok(fs.existsSync('README.md'));
+  for (const rootPath of ['manifest.json', 'background.js', 'content', 'popup', 'tests', 'package.json']) {
+    assert.equal(fs.existsSync(`../${rootPath}`), false, `${rootPath} belongs under yousub/`);
   }
-  // Yousub and Youtv publications share the same Pages deployment.
-  assert.match(publish, /on:\n  push:\n    branches: \[main, youtv\]\n  workflow_dispatch:/);
-  // The version comes from manifest.json, and an unchanged version is not redeployed.
-  assert.doesNotMatch(publish, /github\.ref == 'refs\/heads\/main'/);
-  assert.match(publish, /uses: \.\/\.github\/workflows\/build-extension\.yml/);
-  // Without this the called workflow cannot see YOUSUB_CRX_PRIVATE_KEY / GPG secrets.
-  assert.match(publish, /secrets: inherit/);
-  assert.match(publish, /needs: \[build, build-youtv\]/);
-  assert.match(publish, /continue-on-error: true/);
-  assert.match(publish, /if: always\(\) && needs\.build\.result == 'success'/);
-  assert.match(publish, /steps\.youtv-repo-status\.outputs\.ready/);
-  assert.match(publish, /retain-youtv-repo\.py/);
-  assert.match(publish, /name: Check out the publisher scripts\n        uses: actions\/checkout@v7/);
-  assert.match(publish, /already/);
-  assert.match(build, /on:\n  workflow_call:\n  workflow_dispatch:/);
-  // The publish job receives its artifact from the build job of the same run, falling back to
-  // this run's id when the reusable workflow does not expose its own.
-  assert.match(publish, /run_id="\$\{\{ needs\.build\.outputs\.run_id \|\| github\.run_id \}\}"/);
-  assert.match(publish, /gh run download "\$run_id"/);
+  assert.ok(fs.existsSync('../youtv/app/build.gradle.kts'), 'Youtv remains in its own folder');
+  const index = fs.readFileSync('../README.md', 'utf8');
+  assert.match(index, /yousub\//);
+  assert.match(index, /youtv\//);
 });
 
-test('Youtv has a signed F-Droid path without coupling APT publication to its build', () => {
-  const publish = fs.readFileSync('.github/workflows/publish-apt.yml', 'utf8');
-  const metadata = fs.readFileSync('youtv/fdroid/metadata/com.patrickbuhagiar.youtv.yml', 'utf8');
-  const retention = fs.readFileSync('.github/scripts/retain-youtv-repo.py', 'utf8');
+test('Yousub releases use matching version tags and attach signed build assets', () => {
+  const release = fs.readFileSync('../.github/workflows/release-yousub.yml', 'utf8');
+  const build = fs.readFileSync('../.github/workflows/build-extension.yml', 'utf8');
+  const readme = fs.readFileSync('README.md', 'utf8');
+  assert.match(release, /tags:\n\s+- 'yousub-v\*'/);
+  assert.match(release, /test "\$GITHUB_REF_NAME" = "yousub-v\$version"/);
+  assert.match(release, /gh release create/);
+  assert.match(release, /gh release upload/);
+  assert.match(release, /sha256sum --strict --check checksums\.txt/);
+  assert.match(release, /release\/yousub-\$version\.crx/);
+  assert.match(release, /release\/yousub-\$version-unpacked\.zip/);
+  assert.match(release, /release\/yousub-public\.pem/);
+  assert.match(release, /release\/yousub-id\.txt/);
+  assert.match(release, /release\/checksums\.txt/);
+  assert.match(build, /YOUSUB_CRX_PRIVATE_KEY: \$\{\{ secrets\.YOUSUB_CRX_PRIVATE_KEY \}\}/);
+  assert.match(build, /working-directory: yousub/);
+  assert.match(build, /'dgst', '-sha256', '-sign'/);
+  assert.match(build, /manifest\['key'\] = public_key/);
+  assert.doesNotMatch(build + release, /dpkg|\.deb|GPG_PRIVATE_KEY|GPG_PASSPHRASE/);
+  assert.match(readme, /GitHub Releases/);
+  assert.doesNotMatch(readme, /^## Install from the APT repository$/m);
+  assert.equal(fs.existsSync('../.github/workflows/publish-apt.yml'), false);
+  assert.equal(fs.existsSync('debian'), false);
+});
+
+test('Youtv keeps a separate signed F-Droid Pages workflow', () => {
+  const publish = fs.readFileSync('../.github/workflows/publish-youtv-fdroid.yml', 'utf8');
+  const metadata = fs.readFileSync('../youtv/fdroid/metadata/com.patrickbuhagiar.youtv.yml', 'utf8');
+  const retention = fs.readFileSync('../.github/scripts/retain-youtv-repo.py', 'utf8');
   assert.match(publish, /YOUTV_RELEASE_KEYSTORE_BASE64: \$\{\{ secrets\.YOUTV_RELEASE_KEYSTORE_BASE64 \}\}/);
   assert.match(publish, /fdroidserver==2\.4\.6/);
   assert.match(publish, /fdroid\" update --clean --pretty --rename-apks/);
   assert.match(publish, /repo\/index-v1\.jar/);
   assert.match(publish, /repo\/index-v2\.json/);
   assert.match(publish, /repo-key-fingerprint\.txt/);
+  assert.match(publish, /Youtv-only Pages site/);
+  assert.match(publish, /actions\/deploy-pages/);
+  assert.doesNotMatch(publish, /GPG_PRIVATE_KEY|GPG_PASSPHRASE|dpkg|yousub\.sources/);
   assert.match(metadata, /^AntiFeatures:\n  NonFreeNet:/m);
   assert.match(metadata, /^Categories:\n  - Multimedia$/m);
   assert.match(retention, /hashlib\.sha256\(contents/);
   assert.match(retention, /Unsafe path in F-Droid index/);
 });
 
-test('the build workflow signs the CRX and does not publish a GitHub Release', () => {
-  const text = fs.readFileSync('.github/workflows/build-extension.yml', 'utf8');
+test('the reusable build signs the CRX and produces checksummed release files', () => {
+  const text = fs.readFileSync('../.github/workflows/build-extension.yml', 'utf8');
   assert.match(text, /YOUSUB_CRX_PRIVATE_KEY: \$\{\{ secrets\.YOUSUB_CRX_PRIVATE_KEY \}\}/);
   assert.match(text, /'dgst', '-sha256', '-sign'/);
   assert.match(text, /manifest\['key'\] = public_key/);
   assert.match(text, /on:\n  workflow_call:\n  workflow_dispatch:/);
+  assert.match(text, /checksums\.txt/);
+  assert.match(text, /yousub-\*-unpacked\.zip/);
   assert.doesNotMatch(text, /echo[^\n]*\$YOUSUB_CRX_PRIVATE_KEY/);
 });
 

@@ -6,10 +6,10 @@ The app is deliberately **bring-your-own Google Cloud project**: no API key, OAu
 
 ## Projects in this repository
 
-- **Yousub** remains the Chrome extension at the repository root.
+- **Yousub** is the Chrome extension in the separate `yousub/` folder; see [`../yousub/README.md`](../yousub/README.md).
 - **Youtv** is this standalone Android/Gradle project in `youtv/`.
 
-No extension source, test, or packaging workflow is copied into this folder. The root `README.md` remains the repository index and Yousub guide.
+The root [`README.md`](../README.md) is the repository index. Source and project documentation live under their respective folders; Yousub's tests are in `yousub/tests/`.
 
 ## Features
 
@@ -22,7 +22,7 @@ No extension source, test, or packaging workflow is copied into this folder. The
 
 ## Target-device choices
 
-- `minSdk 23`; `targetSdk 28`; Java 17 source compatibility; Android Gradle Plugin 8.6.1 / Gradle 8.9.
+- `minSdk 23`; `targetSdk 33`; Java 17 source compatibility; Android Gradle Plugin 8.6.1 / Gradle 8.9.
 - Compiles against Android SDK 35 but is designed to run on Android 9 / API 28.
 - No native libraries or large media files; uses the device's existing Android System WebView and hardware video decoder.
 - Search results are capped to 12 to keep memory and network use modest on 1 GB RAM.
@@ -69,7 +69,3 @@ The `Youtv Android` GitHub Actions workflow builds the debug APK on changes to t
 - Subscription access needs a valid TV/limited-input OAuth client ID and a connected Google account. OAuth audience `Testing` has Google's normal test-user and token-expiry limitations; see the OAuth guide.
 - If embedded playback is blank, update Android System WebView / Chrome on the box, check its date/time and network access, and verify YouTube can be reached. WebView/firmware support varies across third-party TV boxes.
 - API quota, video availability, age/region restrictions, and YouTube's player policies are controlled by Google and the content owner.
-
-## Replacing the `youtv` branch
-
-This Arena worktree is on `arena/61304d3a-youtube` (branched from the former `youtv` tip), not on the fixed `youtv` branch. The Android project is isolated at `youtv/` so both products can coexist. Review and merge this work into the intended `youtv` branch when ready; the branch name is managed by Arena and was not changed here. If the desired final layout is a branch containing only the Android project at its root, that is a separate migration from the two-project repository layout described above.
