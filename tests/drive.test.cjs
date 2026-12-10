@@ -2,14 +2,16 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const path = require('node:path');
 
 function load(chrome = {}, fetch = async () => ({ ok: false }), cryptoImpl = crypto) {
   // AbortController is a Node global; the sandbox needs it for the request timeout.
   // A browser has these globals; the sandbox is given the Node equivalents the code relies on.
   const context = vm.createContext({ chrome, fetch, URL, URLSearchParams, TextEncoder, crypto: cryptoImpl, btoa, atob,
     console, AbortController, setTimeout, clearTimeout });
-  vm.runInContext(fs.readFileSync('shared.js', 'utf8'), context);
-  vm.runInContext(fs.readFileSync('drive.js', 'utf8'), context);
+  // The filename lets the test runner attribute V8 coverage to the real files.
+  vm.runInContext(fs.readFileSync('shared.js', 'utf8'), context, { filename: path.resolve('shared.js') });
+  vm.runInContext(fs.readFileSync('drive.js', 'utf8'), context, { filename: path.resolve('drive.js') });
   return context;
 }
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -184,9 +186,9 @@ test('a sync without a sign-in never opens a window and says how to sign in', as
   const result = await Drive.sync();
   assert.equal(result.ok, false);
   assert.match(result.error, /not signed in/i);
-  // The advice names a control the panel really has: 📄, then the file, which is what signs in.
-  assert.match(result.error, /click 📄/);
-  assert.match(result.error, /choose the configuration file again/);
+  // The advice names a control the panel really has: the button, then the file, which signs in.
+  assert.match(result.error, /click the folder button/);
+  assert.match(result.error, /pick the file again/);
 });
 
 test('an expired access token is renewed with the saved refresh token', async () => {
@@ -268,17 +270,6 @@ test('a sign-in deleted by an extension update is restored from the session mirr
   assert.equal(await Drive.restoreSignIn(), false);
   const empty = {};
   assert.equal(await load(storageChrome({}, empty)).Drive.restoreSignIn(), false);
-});
-
-test('sign out clears the session mirror as well', async () => {
-  const store = { yousubDriveConfig: settings, yousubOAuthTokens: { clientId, refresh: 'refresh-1', access: 'a', exp: Date.now() + 3600e3 } };
-  const session = { yousubOAuthTokensBackup: { refresh: 'refresh-1' }, yousubOAuthFlow: { verifier: 'v', state: 's' } };
-  const chrome = storageChrome(store, session);
-  const { fetch } = oauthFetch();
-  const { Drive } = load(chrome, fetch);
-  await Drive.signOut(clientId);
-  assert.deepEqual(plain(store.yousubOAuthTokens), {});
-  assert.deepEqual(plain(session), {}, 'no token survives in the session area');
 });
 
 test('a rejected saved token is forgotten so the next attempt can sign in', async () => {

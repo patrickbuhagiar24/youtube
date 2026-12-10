@@ -53,15 +53,26 @@ test('the package passes the lint rules the publish job enforces', () => {
   const changelog = read('debian/changelog');
   // dir-or-file-in-etc-opt: /etc/opt is reserved for add-on software.
   assert.doesNotMatch(build, /etc\/opt\//, 'no file is installed under /etc/opt');
-  for (const script of [read('debian/postinst'), read('debian/postrm')]) {
-    assert.doesNotMatch(script, /\/etc\/opt\//, 'the maintainer scripts do not create it either');
-  }
-  // file-in-etc-not-marked-as-conffile: the registration in /etc is a configuration file.
-  assert.match(build, /printf '\/etc\/chromium\/extensions\/%s\.json\\n' "\$EXTENSION_ID" > "\$deb\/DEBIAN\/conffiles"/);
+  // No maintainer scripts: dpkg installs and removes the registration file by itself, and a script
+  // that is not copied into DEBIAN never runs anyway.
+  assert.equal(fs.existsSync('debian/postinst'), false, 'no postinst is needed');
+  assert.equal(fs.existsSync('debian/postrm'), false, 'no postrm is needed');
+  // Nothing is copied there, and the build fails if a script ever does reach DEBIAN.
+  assert.doesNotMatch(build, /(cp|install)[^\n]*DEBIAN\/post(inst|rm)/);
+  assert.match(build, /A maintainer script reached DEBIAN/);
+  // One registration file, in the directory Chrome reads at startup. Nothing is installed in /etc,
+  // so no conffiles list is needed (an unmarked /etc file would be an error).
+  assert.match(build, /install -m 0644 "\$RUNNER_TEMP\/yousub-external\.json" \\\n\s+"\$deb\/usr\/share\/google-chrome\/extensions\/\$EXTENSION_ID\.json"/);
+  assert.doesNotMatch(build, /DEBIAN\/conffiles/, 'no file in /etc, so no conffiles list');
+  assert.doesNotMatch(build, /(install|cp|mkdir)[^\n]*usr\/share\/chromium/, 'Chromium is not registered');
   // file-missing-in-md5sums: every installed file is listed, DEBIAN excluded.
   assert.match(build, /find \. -path \.\/DEBIAN -prune -o -type f -print0/);
   // extra-license-file: MIT in full lives in debian/copyright, so no second LICENSE in /usr/share/doc.
   assert.doesNotMatch(build, /cp README\.md LICENSE/);
+  // documentation-outside-usr-share-doc: the extension ID is data the maintainer scripts read, so
+  // the installed file carries no .txt extension. The build artifact keeps its own name.
+  assert.match(build, /install -m 0644 "\$RUNNER_TEMP\/yousub-id\.txt" "\$deb\/usr\/share\/yousub\/extension-id"/);
+  assert.doesNotMatch(build, /cp "\$RUNNER_TEMP\/yousub-id\.txt"[^\n]*usr\/share\/yousub/);
   // description-starts-with-package-name: the synopsis must not begin with "Yousub".
   assert.doesNotMatch(control, /^Description: Yousub\b/m);
   assert.match(control, /^Description: YouTube subscription marker for Chrome$/m);
@@ -108,13 +119,18 @@ test('CI lints the built package and fails on errors', () => {
   assert.match(publish, /lintian --fail-on error/);
 });
 
-test('CI runs the side-panel tests in the same Node version', () => {
+test('CI runs the tests, the linter and the type-check in the same Node version', () => {
   const ci = read('.github/workflows/ci.yml');
   // The panel tests need jsdom; without an install step they would be skipped, not failed.
   assert.match(ci, /container: node:22\n/);
   assert.match(ci, /npm ci --no-audit --no-fund/);
-  assert.match(ci, /node --test tests\/\*\.test\.cjs/);
+  assert.match(ci, /npm run lint/);
+  assert.match(ci, /npm run typecheck/);
+  // Coverage thresholds only matter if the run that measures them is the one CI uses.
+  assert.match(ci, /npm run coverage/);
   const pkg = JSON.parse(read('package.json'));
+  assert.match(pkg.scripts.coverage, /--test-coverage-include=/);
+  assert.match(pkg.scripts.coverage, /--test-coverage-lines=\d+/);
   // js-yaml is only here because a workflow file was validated by hand; it must never be a
   // declared dependency (npm install <pkg> writes one unless --no-save is used).
   assert.equal(pkg.dependencies, undefined, 'no runtime dependency slipped into package.json');
@@ -124,9 +140,10 @@ test('CI runs the side-panel tests in the same Node version', () => {
   assert.ok(fs.existsSync('package-lock.json'), 'npm ci needs a lock file');
   const lock = JSON.parse(read('package-lock.json'));
   assert.equal(lock.packages['node_modules/jsdom'].version, pkg.devDependencies.jsdom);
-  // jsdom is test-only: it must never be shipped in the CRX or the ZIP.
+  // The development tooling is not shipped: the build copies named files only.
   const build = read('.github/workflows/build-extension.yml');
   assert.doesNotMatch(build, /node_modules|package\.json/);
+  assert.doesNotMatch(build, /jsconfig|tsconfig|eslint|types\/yousub/);
 });
 
 test('the changelog suite matches the published suite', () => {

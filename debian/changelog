@@ -1,3 +1,116 @@
+yousub (2.7.9) stable; urgency=medium
+
+  * The + / − sample in Settings is drawn on one flex line and aligned with
+    the words beside it, instead of being nudged by a fixed baseline offset.
+    The two circles no longer sit higher or lower than the text after them.
+
+ -- Patrick Buhagiar <arobidsh@proton.me>  Thu, 26 Nov 2026 12:30:00 +0000
+
+yousub (2.7.8) stable; urgency=medium
+
+  * The side panel's configuration button sits at the far right of the
+    "unsubscribed" line, level with the count, and shows a folder icon instead
+    of "Configuration file…". Its title and accessible name still say what it
+    opens, and the Drive messages now point at the folder button.
+  * The summary card is the subscribed count alone. The line under it is gone,
+    with the list status, the updated-at time, the refresh progress and the
+    sign-in hint; the row under the unsubscribed count still reports the sync
+    state and its errors.
+
+ -- Patrick Buhagiar <arobidsh@proton.me>  Thu, 26 Nov 2026 11:30:00 +0000
+
+yousub (2.7.7) stable; urgency=medium
+
+  * The unsubscribe (−) beside YouTube's own button on watch pages and channel
+    headers now looks like the one on the home feed: 34 px, the same border,
+    shadow, strokes and hover, and the same blue. The blue was lost because the
+    rule that protects the copy from YouTube's styles set the "not subscribed"
+    colour with !important and no unsubscribe rule outranked it.
+
+ -- Patrick Buhagiar <arobidsh@proton.me>  Thu, 26 Nov 2026 10:30:00 +0000
+
+yousub (2.7.6) stable; urgency=medium
+
+  * One registration file: Chrome reads the CRX from
+    /usr/share/google-chrome/extensions, and the Chromium directories and the
+    /opt copy are no longer used. Files that 2.7.5 and earlier shipped in those
+    places are removed by dpkg as obsolete on upgrade.
+  * The maintainer scripts are gone. They were never included in the package
+    (the control archive held only control and md5sums), so their /opt
+    registration and cleanup never ran; dpkg installs, replaces and removes the
+    single registration file by itself, and the build now fails if a script
+    ever reaches DEBIAN.
+  * The README is shorter and describes Chrome only.
+
+ -- Patrick Buhagiar <arobidsh@proton.me>  Thu, 26 Nov 2026 09:30:00 +0000
+
+yousub (2.7.5) stable; urgency=medium
+
+  * Packaging only: the 2.7.4 changelog entry is rewrapped so that no line
+    exceeds 80 columns (lintian: debian-changelog-line-too-long). The
+    extension and the installed files are identical to 2.7.4.
+
+ -- Patrick Buhagiar <arobidsh@proton.me>  Thu, 26 Nov 2026 08:20:00 +0000
+
+yousub (2.7.4) stable; urgency=medium
+
+  * Packaging only: the extension ID is installed as
+    /usr/share/yousub/extension-id instead of yousub-id.txt. A .txt file under
+    /usr/share/yousub counts as documentation outside /usr/share/doc, which
+    lintian reports as package-contains-documentation-outside-usr-share-doc;
+    the file is data the maintainer scripts read, so it loses the extension.
+    The README points at the new path, and the extension itself is unchanged
+    from 2.7.3.
+
+ -- Patrick Buhagiar <arobidsh@proton.me>  Thu, 26 Nov 2026 08:00:00 +0000
+
+yousub (2.7.3) stable; urgency=medium
+
+  * The side panel is one box and one button lighter: the collapsible
+    "Configuration file and Google account" box and the Sign out button are
+    gone. Configuration file... opens the picker directly and its tooltip
+    holds the file name, the account, the renewal mode and whether a client
+    secret is stored. Access is revoked at myaccount.google.com/permissions,
+    and the extension itself no longer calls Google's revoke endpoint.
+  * The panel no longer prints "Open youtube.com" or "Waiting for this YouTube
+    tab..." where a status would go; a line with nothing to report stays empty.
+  * Accessibility: the panel follows the system light/dark theme, every control
+    shows a keyboard focus ring (the YouTube + and - buttons get a white ring
+    with a dark halo), and hover/scale transitions are dropped when the system
+    asks for reduced motion.
+  * Shorter panel text: the summary reads "subscribed", the history row reads
+    "unsubscribed", display modes are "Outline + button", "Button only",
+    "Dim subscribed", "Unsubscribed only" and "Hide unsubscribed", the colour
+    labels are "unsubscribed" and "history", sorting is "Unsubscribed first
+    & hide duplicates" with "Auto-load for sorting", and the links are
+    "Export CSV" and "YouTube". The + and - button tooltips say "Subscribe"
+    and "Unsubscribe", and the toast says "Subscribed:" / "Unsubscribed:".
+  * Fewer automatic Drive syncs: the 15-minute alarm, the pull on the first
+    YouTube page load, and the sync at browser start are gone, and the alarms
+    permission is no longer requested. The history is sent 3 seconds after a
+    local unsubscribe and once on install/update; choosing the configuration
+    file still signs in and syncs once.
+
+ -- Patrick Buhagiar <arobidsh@proton.me>  Thu, 26 Nov 2026 07:30:00 +0000
+
+yousub (2.7.2) stable; urgency=medium
+
+  * Development tooling only: the extension behaves exactly as 2.7.1. The
+    build ships the same files; this release adds the checks around them.
+  * Coverage now measures the shipped scripts instead of only the test files.
+    Every test harness names the file it loads, so V8 attributes executed
+    lines to drive.js, content/content.js, popup/popup.js and the rest, and
+    npm run coverage enforces line, branch and function minimums.
+  * ESLint (flat config) and tsc --noEmit with checkJs run in CI, so an
+    undefined cross-file global, a misspelled chrome.* API or a property that
+    does not exist fails the build. types/yousub.d.ts is type-only and never
+    reaches the CRX, the ZIP or the .deb.
+  * Fixes found by the new checks: a thrown error keeps its original cause,
+    an unnecessary escape was removed from the subscribe-label regex, and a
+    click handler no longer depends on short-circuit evaluation.
+
+ -- Patrick Buhagiar <arobidsh@proton.me>  Thu, 26 Nov 2026 06:30:00 +0000
+
 yousub (2.7.1) stable; urgency=medium
 
   * Keep the saved Google sign-in across extension updates: yousubOAuthTokens
@@ -23,7 +136,8 @@ yousub (2.7.1) stable; urgency=medium
     declare the Chromium registration in /etc as a configuration file
     (dir-or-file-in-etc-opt, file-in-etc-not-marked-as-conffile).
   * Give the 2.7.1 entry its own date and shorten the synopsis so it no
-    longer starts with the package name (latest-changelog-entry-without-new-date,
+    longer starts with the package name
+    (latest-changelog-entry-without-new-date,
     description-starts-with-package-name).
 
  -- Patrick Buhagiar <arobidsh@proton.me>  Wed, 25 Nov 2026 22:00:00 +0000
@@ -36,9 +150,9 @@ yousub (2.7.0) stable; urgency=medium
     and are never read again, not even after the browser restarts.
   * The Drive scope is now the full auth/drive scope: drive.file cannot open a
     YouTube.json the user created, which Google answers with 404.
-  * A client_secret in the configuration keeps a refresh token so the sync runs in
-    the background; without one the implicit flow keeps the token in memory and
-    renews it silently from the Google session.
+  * A client_secret in the configuration keeps a refresh token so the sync runs
+    in the background; without one the implicit flow keeps the token in memory
+    and renews it silently from the Google session.
   * Every problem in the configuration file is reported at once, and a file that
     fails validation never replaces a working configuration.
   * Every Google request is bounded to 20 seconds.
@@ -75,9 +189,9 @@ yousub (2.5.4) stable; urgency=medium
 
 yousub (2.5.3) stable; urgency=medium
 
-  * Remove the configuration status mark from the unsubscribe row: the folder
-    picker already reports the state (📁 not configured, 🔁 configured) and a
-    missing file is named on the line under the count.
+  * Remove the configuration status mark from the unsubscribe row: the
+    folder picker already reports the state (📁 not configured,
+    🔁 configured) and a missing file is named on the line under the count.
 
  -- Patrick Buhagiar <arobidsh@proton.me>  Sun, 22 Nov 2026 00:00:00 +0000
 

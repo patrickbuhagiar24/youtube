@@ -56,21 +56,18 @@ test('the Debian package only registers the signed CRX', () => {
   const control = fs.readFileSync('debian/control', 'utf8');
   assert.match(control, /^Package: yousub$/m);
   assert.doesNotMatch(control, /Depends:.*python/);
-  const postinst = fs.readFileSync('debian/postinst', 'utf8');
-  const postrm = fs.readFileSync('debian/postrm', 'utf8');
-  for (const script of [postinst, postrm]) {
-    assert.doesNotMatch(script, /python3|openssl|native|cli/);
-    assert.match(script, /\/usr\/share\/google-chrome\/extensions/);
-    assert.match(script, /\/etc\/chromium\/extensions/);
-  }
-  assert.match(postinst, /yousub-id\.txt/);
+  // One file, owned and removed by dpkg: the package needs no maintainer scripts, and a script that
+  // the build does not copy into DEBIAN would never run (that was true of the ones removed here).
+  assert.equal(fs.existsSync('debian/postinst'), false);
+  assert.equal(fs.existsSync('debian/postrm'), false);
   const workflow = fs.readFileSync('.github/workflows/build-extension.yml', 'utf8');
   assert.match(workflow, /dpkg-deb --root-owner-group/);
   assert.match(workflow, /yousub_\${VERSION}_all\.deb/);
   assert.match(workflow, /yousub_\*\.deb/);
   assert.match(workflow, /usr\/share\/google-chrome\/extensions/);
-  assert.match(workflow, /usr\/share\/chromium\/extensions/);
-  assert.match(workflow, /yousub-id\.txt/);
+  // The path may be named in a comment; nothing may be installed or created there.
+  assert.doesNotMatch(workflow, /(install|cp|mkdir)[^\n]*usr\/share\/chromium/);
+  assert.match(workflow, /usr\/share\/yousub\/extension-id/);
 });
 
 test('manifest describes the Chrome extension and declares every asset', () => {
@@ -78,7 +75,9 @@ test('manifest describes the Chrome extension and declares every asset', () => {
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.name, 'Yousub');
   assert.equal(manifest.short_name, 'Yousub');
-  assert.equal(manifest.version, '2.7.1');
+  // A plain semantic version; package.test.cjs ties it to the newest changelog entry, so no
+  // literal here has to be edited on every release.
+  assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
   assert.ok(manifest.minimum_chrome_version);
   assert.ok(!manifest.permissions.includes('nativeMessaging'));
   assert.match(manifest.description, /Marks videos and channels/);
@@ -131,27 +130,51 @@ test('the side panel has no manual refresh or Drive sync buttons', () => {
   assert.match(fs.readFileSync('background.js', 'utf8'), /Drive\.sync\(\)/);
 });
 
-test('the Drive row reports the configuration and the settings button opens the form', () => {
+test('the Drive row has one configuration button and no form', () => {
   const html = fs.readFileSync('popup/popup.html', 'utf8');
   const js = fs.readFileSync('popup/popup.js', 'utf8');
-  // The button lives in the unsubscribe row, at its far right, and no status mark is drawn.
-  const row = html.slice(html.indexOf('<!-- Unsubscribe history row'), html.indexOf('<!-- Google settings'));
+  const start = html.indexOf('<!-- Unsubscribe history');
+  const row = html.slice(start, html.indexOf('</section>', start));
   assert.match(row, /id="unsubCount"/);
-  assert.match(row, /id="driveSetupBtn"/);
-  assert.ok(row.indexOf('driveStatus') < row.indexOf('driveSetupBtn'), 'the button sits at the right');
+  // The button is an icon at the far right of the count line, and opens the picker itself.
+  assert.match(row, /class="line">\s*<span><b id="unsubCount">/);
+  assert.match(row, /id="driveSetupBtn"[^>]*>📁</);
+  assert.ok(row.indexOf('id="unsubCount"') < row.indexOf('id="driveSetupBtn"'), 'the icon follows the count');
+  assert.equal(row.indexOf('driveStatus') > row.indexOf('driveSetupBtn'), true, 'the icon sits on the count line');
+  assert.doesNotMatch(row, /drive-actions|Configuration file…/);
+  // The summary has no status line at all: no list status and no updated-at time.
+  assert.doesNotMatch(html, /id="status"/);
+  assert.doesNotMatch(html + js, /Complete list|Incomplete list|updated \$\{/);
+  assert.match(row, /id="setupStatus"/);
+  // One button only: there is no sign-out action left, in the panel or in the worker.
+  assert.doesNotMatch(html, /signOutBtn|Sign out/);
+  assert.doesNotMatch(js + fs.readFileSync('background.js', 'utf8'), /driveSignOut|Drive\.signOut/);
+  assert.doesNotMatch(fs.readFileSync('drive.js', 'utf8'), /function signOut/);
+  // The collapsible "Configuration file and Google account" box is gone, with its controls.
+  for (const id of ['googleSetup', 'chooseFileBtn', 'configInfo']) {
+    assert.doesNotMatch(html, new RegExp(`id="${id}"`), `${id} is gone`);
+  }
+  assert.doesNotMatch(html, /Configuration file and Google account/);
+  assert.doesNotMatch(html, /<details[^>]*setup/);
   assert.doesNotMatch(html + js, /id="driveConfig"|class="mark"|mark\.textContent/);
   // One Drive box only: there is no separate "Google Drive sync" row.
   assert.equal((html.match(/class="card drive"/g) || []).length, 1);
   assert.doesNotMatch(html, /<div>Google Drive sync<\/div>/);
-  // The form picks a file and offers sign out; the three settings are inside the file, not in fields.
-  for (const id of ['chooseFileBtn', 'signOutBtn', 'configInfo', 'setupStatus', 'googleSetup']) {
-    assert.match(html, new RegExp(`id="${id}"`), `${id} is in the form`);
-  }
   assert.doesNotMatch(html, /id="clientId"|id="clientSecret"|id="driveLink"|id="saveSetupBtn"|id="redirectUri"/);
   assert.match(js, /showOpenFilePicker/);
   assert.match(js, /YousubConfigFile\.read/);
   assert.match(js, /type: 'driveSync', signIn: true/);
   assert.match(js, /setup\.classList\.toggle\('configured', configured\)/);
+});
+
+test('the + / − sample in the settings is level with its text', () => {
+  const html = fs.readFileSync('popup/popup.html', 'utf8');
+  const css = fs.readFileSync('popup/popup.css', 'utf8');
+  // Both badges and the slash live in one flex line, and the line is aligned with the words that
+  // follow it. A baseline nudge (vertical-align: -3px) was what made them look off.
+  assert.match(html, /<span class="pair"><b class="plus">\+<\/b><span class="sep">\/<\/span><b class="plus minus">−<\/b><\/span> buttons next to YouTube's/);
+  assert.match(css, /\.pair \{ display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; \}/);
+  assert.doesNotMatch(css, /vertical-align: -3px/);
 });
 
 test('every message points at a control the panel really has', () => {
@@ -163,11 +186,10 @@ test('every message points at a control the panel really has', () => {
   assert.doesNotMatch(drive, /click Sign in\./);
   assert.doesNotMatch(drive, /"Client secret" field/);
   assert.doesNotMatch(drive, /Click ⚙️/);
-  // The two controls that do exist.
-  assert.ok(ids.has('driveSetupBtn'), 'the 📄 button opens the form');
-  assert.ok(ids.has('chooseFileBtn'), 'Choose file… is also what signs in');
-  assert.match(drive, /const OPEN_FORM = 'Open the side panel and click 📄\.'/);
-  assert.match(drive, /const SIGN_IN = 'Open the side panel, click 📄, then choose the configuration file again to sign in\.'/);
+  // The one control that does exist.
+  assert.ok(ids.has('driveSetupBtn'), 'the Configuration file… button opens the picker');
+  assert.match(drive, /const OPEN_FORM = 'Open the side panel and click the folder button\.'/);
+  assert.match(drive, /const SIGN_IN = 'Open the side panel, click the folder button, and pick the file again to sign in\.'/);
   // The consent screen for auth/drive does not read like the narrow drive.file one.
   assert.doesNotMatch(drive, /See, edit, create and delete only the specific Google Drive files/);
   assert.match(drive, /only touches the one file named in the configuration/);
@@ -254,16 +276,17 @@ test('releases are Pages-only: no release tags and no GitHub Releases', () => {
     assert.doesNotMatch(text, /github\.ref_name|head_branch == \\?"\$TAG/, 'no workflow may resolve a tag');
     assert.doesNotMatch(text, /gh release|softprops\/action-gh-release|actions\/create-release/, 'no GitHub Releases');
   }
-  // Merging to main publishes; a manual run can target any branch (verified: Pages accepts it).
-  assert.match(publish, /on:\n  push:\n    branches: \[main\]\n  workflow_dispatch:/);
+  // Merging to yousub publishes (the repository default branch, once called main); a manual run
+  // can target any branch, which Pages accepts.
+  assert.match(publish, /on:\n {2}push:\n {4}branches: \[yousub\]\n {2}workflow_dispatch:/);
   // The version comes from manifest.json, and an unchanged version is not redeployed.
-  assert.doesNotMatch(publish, /github\.ref == 'refs\/heads\/main'/);
+  assert.doesNotMatch(publish, /github\.ref == 'refs\/heads\/(main|yousub)'/);
   assert.match(publish, /uses: \.\/\.github\/workflows\/build-extension\.yml/);
   // Without this the called workflow cannot see YOUSUB_CRX_PRIVATE_KEY / GPG secrets.
   assert.match(publish, /secrets: inherit/);
   assert.match(publish, /needs: build/);
   assert.match(publish, /already/);
-  assert.match(build, /on:\n  workflow_call:\n  workflow_dispatch:/);
+  assert.match(build, /on:\n {2}workflow_call:\n {2}workflow_dispatch:/);
   // The publish job receives its artifact from the build job of the same run, falling back to
   // this run's id when the reusable workflow does not expose its own.
   assert.match(publish, /run_id="\$\{\{ needs\.build\.outputs\.run_id \|\| github\.run_id \}\}"/);
@@ -275,7 +298,7 @@ test('the build workflow signs the CRX and does not publish a GitHub Release', (
   assert.match(text, /YOUSUB_CRX_PRIVATE_KEY: \$\{\{ secrets\.YOUSUB_CRX_PRIVATE_KEY \}\}/);
   assert.match(text, /'dgst', '-sha256', '-sign'/);
   assert.match(text, /manifest\['key'\] = public_key/);
-  assert.match(text, /on:\n  workflow_call:\n  workflow_dispatch:/);
+  assert.match(text, /on:\n {2}workflow_call:\n {2}workflow_dispatch:/);
   assert.doesNotMatch(text, /echo[^\n]*\$YOUSUB_CRX_PRIVATE_KEY/);
 });
 

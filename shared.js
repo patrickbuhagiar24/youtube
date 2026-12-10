@@ -2,7 +2,7 @@
  * Shared constants. Loaded by the content scripts (MAIN and isolated worlds),
  * the popup, and the service worker.
  */
-// eslint-disable-next-line no-unused-vars, no-var
+// eslint-disable-next-line no-unused-vars
 var YOUSUB = Object.freeze({
   DEFAULTS: Object.freeze({
     enabled: true,
@@ -37,13 +37,5 @@ var YOUSUB = Object.freeze({
   CONFIG_KEY: 'yousubDriveConfig',
 
   // Google Drive file for the user-confirmed unsubscribe history
-  DRIVE_FILE: 'YouTube.json',
-
-  // Subscription list status in plain English
-  STATUS: Object.freeze({
-    complete: '✅ Complete list',
-    merged: '✅ Complete list',
-    capped: '⚠️ Incomplete list',
-    partial: '⚠️ Incomplete list'
-  })
+  DRIVE_FILE: 'YouTube.json'
 });

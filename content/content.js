@@ -50,6 +50,9 @@
   let extAlive = true;
   // Unsubscribe history (synced to Google Drive by the background worker): { [id]: { s: 'unsub'|'resub', at, title, url } }
   let unsubs = {};
+  // Whether unsubscribe history is kept at all: only while Drive sync is configured. Without it a
+  // channel that is unsubscribed is plain "not subscribed", never "previously unsubscribed".
+  let historyOn = false;
   // Increment when subscriptions, unsubscribe history, or settings change to invalidate cached card evaluations
   let gen = 0;
 
@@ -201,7 +204,7 @@
 
   /** Record an unsubscribe, or a resubscribe if the channel was previously left. */
   function recordEvent(id, s, info) {
-    if (!/^UC[\w-]{10,}$/.test(id || '')) return;
+    if (!historyOn || !/^UC[\w-]{10,}$/.test(id || '')) return;
     const cur = unsubs[id];
     if (cur?.s === s || (s === 'resub' && !cur)) return;
     const known = subs.list.find((c) => c.id === id); // Name and URL from the subscription list
@@ -270,7 +273,7 @@
       if (names.length) lockKey = k; // Prevent double clicks: do not immediately show the new button under the cursor
       safe(scan)();
       const missed = targets.length - names.length;
-      toast((sub ? '✅ You are now subscribed to' : '✅ You unsubscribed from') + ` <b>${names.map(esc).join(', ')}</b>` +
+      toast((sub ? '✅ Subscribed:' : '✅ Unsubscribed:') + ` <b>${names.map(esc).join(', ')}</b>` +
         (missed > 0 ? `<br>⚠️ ${missed} other channel(s) failed. Try again later.` : ''));
       return true;
     } catch (e) {
@@ -290,7 +293,7 @@
     for (const b of document.querySelectorAll('.yousub-subbtn, .yousub-inlinebtn')) {
       const card = b.__yousubCard || b.closest('[data-yousub-state]');
       const on = busy.has(card?.__yousubCh?.key);
-      b.disabled = on;
+      /** @type {HTMLButtonElement} */ (b).disabled = on;
       b.textContent = on ? '⏳' : b.classList.contains('yousub-unsubbtn') ? '−' : '+';
       b.setAttribute('aria-busy', on ? 'true' : 'false');
     }
@@ -458,8 +461,8 @@
    *  cls  'yousub-inlinebtn' -> button placed to the right of YouTube's own Subscribe/Unsubscribe button
    */
   const BTN = {
-    sub: { cls: 'yousub-subbtn', inlineCls: 'yousub-inlinebtn', text: '+', label: 'Subscribe to this channel' },
-    unsub: { cls: 'yousub-subbtn yousub-unsubbtn', inlineCls: 'yousub-inlinebtn yousub-unsubbtn', text: '−', label: 'Unsubscribe from this channel' }
+    sub: { cls: 'yousub-subbtn', inlineCls: 'yousub-inlinebtn', text: '+', label: 'Subscribe' },
+    unsub: { cls: 'yousub-subbtn yousub-unsubbtn', inlineCls: 'yousub-inlinebtn yousub-unsubbtn', text: '−', label: 'Unsubscribe' }
   };
   /** Thumbnail cards hide their button when YouTube already offers its own; that button gets the inline copy instead. */
   const buttonAllowed = (card, native = nativeSubButton(card)) => settings.showSubButton &&
@@ -562,7 +565,7 @@
     // Without page data, infer from the label YouTube renders ("Subscribe" vs "Subscribed").
     const label = (el?.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
     if (!label) return false;
-    return !/^(subscribe|subscri|abon|s\'abonner|inscri|登録|구독|订阅|訂閱|suscrib|iscriv|assinar|abone|inscreva)/.test(label);
+    return !/^(subscribe|subscri|abon|s'abonner|inscri|登録|구독|订阅|訂閱|suscrib|iscriv|assinar|abone|inscreva)/.test(label);
   }
 
   /** True when both buttons sit on one text line and neither is clipped by the row it lives in. */
@@ -956,6 +959,12 @@
       applySettings();
     }
     if (area !== 'local') return;
+    if (changes[YOUSUB.CONFIG_KEY]) {
+      // Turning the configuration off also drops the history from this page, so no outline is
+      // painted in the colour reserved for channels left earlier.
+      historyOn = driveConfigured(changes[YOUSUB.CONFIG_KEY].newValue);
+      if (!historyOn && Object.keys(unsubs).length) { unsubs = {}; gen++; scheduleScan(); }
+    }
     if (changes.yousubSubs && !syncing) { loadSubs(changes.yousubSubs.newValue); reconcile(); scheduleScan(); }
     if (changes.yousubUnsubs) {
       // Merge with newest-event-wins so pending local records are not overwritten
@@ -970,11 +979,12 @@
 
   /* ---------------- init ---------------- */
   async function init() {
-    const [{ yousubSettings }, { yousubSubs, yousubUnsubs, [YOUSUB.CONFIG_KEY]: cfg = {} }] = await Promise.all([
+    // chrome.storage keeps untyped JSON; @types/chrome reads it as `unknown`.
+    const [{ yousubSettings }, { yousubSubs, yousubUnsubs, [YOUSUB.CONFIG_KEY]: cfg = {} }] = /** @type {any} */ (await Promise.all([
       chrome.storage.sync.get('yousubSettings'), chrome.storage.local.get(['yousubSubs', 'yousubUnsubs', YOUSUB.CONFIG_KEY])
-    ]);
-    unsubs = driveConfigured(cfg) ? (yousubUnsubs || {}) : {};
-    safe(() => chrome.runtime.sendMessage({ type: 'drivePull' }).catch(() => {}))(); // Pull changes from other devices
+    ]));
+    historyOn = driveConfigured(cfg);
+    unsubs = historyOn ? (yousubUnsubs || {}) : {};
     settings = { ...DEFAULTS, ...yousubSettings };
     loadSubs(yousubSubs);
     initialized = true;
@@ -987,7 +997,7 @@
 
     new MutationObserver((muts) => {
       if (muts.some((m) => (m.type === 'attributes' || m.addedNodes.length) && !inPlayer(m.target) &&
-        (m.attributeName === 'hidden' || !m.target.closest?.('ytd-page-manager > [hidden]')))) scheduleScan();
+        (m.attributeName === 'hidden' || !/** @type {Element} */ (m.target).closest?.('ytd-page-manager > [hidden]')))) scheduleScan();
     }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-yousub-v', 'hidden'] });
     // Fallback every 10 seconds (4 ticks of 2.5 s), every tick during autoload. Runs in hidden
     // tabs too, so a background-opened page is already marked when it is shown.

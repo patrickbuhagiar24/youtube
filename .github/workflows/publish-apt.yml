@@ -1,10 +1,10 @@
 name: Publish signed APT repository
 
-# Published on merge to main (and on demand). There are no release tags: the version
+# Published on merge to yousub (and on demand). There are no release tags: the version
 # comes from manifest.json, and this run builds the signed package itself.
 on:
   push:
-    branches: [main]
+    branches: [yousub]
   workflow_dispatch:
 
 permissions:
