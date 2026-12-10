@@ -266,6 +266,7 @@ test('releases are Pages-only: no release tags and no GitHub Releases', () => {
   assert.match(publish, /if: always\(\) && needs\.build\.result == 'success'/);
   assert.match(publish, /steps\.youtv-repo-status\.outputs\.ready/);
   assert.match(publish, /retain-youtv-repo\.py/);
+  assert.match(publish, /name: Check out the publisher scripts\n        uses: actions\/checkout@v7/);
   assert.match(publish, /already/);
   assert.match(build, /on:\n  workflow_call:\n  workflow_dispatch:/);
   // The publish job receives its artifact from the build job of the same run, falling back to
