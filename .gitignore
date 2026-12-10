@@ -1,7 +1,4 @@
-# Local credentials and extension signing keys must never be committed.
-/service-account.json
-/yousub/service-account.json
-/yousub/yousub.pem
+# Local credentials and signing material must never be committed.
 *.private.asc
 *.pem
 *.key
@@ -10,33 +7,25 @@
 .env
 .env.*
 
-# Test dependencies and generated outputs for the two projects.
-/node_modules/
-/yousub/node_modules/
-/.cache/
-/yousub/.cache/
-/dist/
-/yousub/dist/
+# Android / Gradle build outputs and machine-local SDK configuration.
+/.gradle/
+/build/
+/app/build/
+/local.properties
+/fdroid/repo/
+/fdroid/config.yml
+/fdroid/keystore.*
+/*.apk
+/*.aab
+
+# Local publishing and developer artifacts.
+/.venv/
+/__pycache__/
+*.pyc
 /artifacts/
-/yousub/artifacts/
 /release/
 /site/
-/.venv/
-__pycache__/
-*.pyc
-*.crx
-*.deb
 
-# Youtv Android build output and local SDK paths. The Gradle wrapper jar is versioned.
-/youtv/.gradle/
-/youtv/build/
-/youtv/app/build/
-/youtv/local.properties
-/youtv/fdroid/repo/
-/youtv/fdroid/config.yml
-/youtv/fdroid/keystore.*
-/youtv/*.apk
-/youtv/*.aab
 *.iml
 .idea/
 .DS_Store

@@ -49,6 +49,7 @@ public final class MainActivity extends Activity {
     private static final int MUTED = Color.rgb(166, 175, 190);
     private static final int RED = Color.rgb(255, 79, 72);
     private static final int GOLD = Color.rgb(255, 207, 111);
+    private static final int REQUEST_IMPORT_OAUTH_CLIENT_JSON = 1001;
 
     private enum Screen { HOME, SETTINGS, AUTHORIZATION, PLAYER }
 
@@ -112,6 +113,44 @@ public final class MainActivity extends Activity {
         destroyPlayer();
         ioExecutor.shutdownNow();
         super.onDestroy();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_IMPORT_OAUTH_CLIENT_JSON) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            if (screen == Screen.SETTINGS && settingsMessage != null) {
+                settingsMessage.setText("OAuth client file selection cancelled.");
+            }
+            return;
+        }
+
+        Uri selectedFile = data.getData();
+        if (settingsMessage != null) settingsMessage.setText("Reading OAuth client JSON…");
+        ioExecutor.execute(() -> {
+            String clientId = null;
+            String error = null;
+            try {
+                clientId = OAuthClientConfig.readClientId(getContentResolver(), selectedFile);
+            } catch (Exception exception) {
+                error = friendlyError(exception);
+            }
+
+            String importedClientId = clientId;
+            String importError = error;
+            mainHandler.post(() -> {
+                if (isFinishing() || screen != Screen.SETTINGS || clientIdField == null) return;
+                if (importError != null) {
+                    if (settingsMessage != null) settingsMessage.setText(importError);
+                    return;
+                }
+                clientIdField.setText(importedClientId);
+                if (settingsMessage != null) {
+                    settingsMessage.setText("OAuth client ID loaded. Save settings to use it.");
+                }
+            });
+        });
     }
 
     @Override
@@ -271,7 +310,14 @@ public final class MainActivity extends Activity {
         content.addView(text("OAuth client ID (TV / limited-input device)", 15, TEXT, true),
                 margins(-1, -2, 0, 0, 0, 7));
         clientIdField = editField("…apps.googleusercontent.com", AppPreferences.clientId(this));
-        content.addView(clientIdField, margins(-1, dp(54), 0, 0, 0, 12));
+        content.addView(clientIdField, margins(-1, dp(54), 0, 0, 0, 8));
+
+        content.addView(button("Import OAuth client JSON", SURFACE, this::chooseOAuthClientJson),
+                margins(dp(250), dp(48), 0, 0, 0, 12));
+        TextView importHelp = text("Select a Google Cloud OAuth client JSON file. Youtv reads only the client ID; any client secret is ignored.",
+                14, MUTED, false);
+        importHelp.setLineSpacing(dp(2), 1f);
+        content.addView(importHelp, margins(-1, -2, 0, 0, 0, 16));
 
         TextView security = text("Tokens are encrypted with Android Keystore on this device. The API key and client ID stay in app-private storage; never paste a client secret here.",
                 14, MUTED, false);
@@ -320,6 +366,21 @@ public final class MainActivity extends Activity {
         if (saved) notice = "";
         if (settingsMessage != null) {
             settingsMessage.setText(saved ? "Settings saved on this device." : "Could not save settings. Please try again.");
+        }
+    }
+
+    private void chooseOAuthClientJson() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        // Leave MIME type broad because some Android file providers report JSON as text/plain
+        // or application/octet-stream. OAuthClientConfig validates the selected document.
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQUEST_IMPORT_OAUTH_CLIENT_JSON);
+        } catch (ActivityNotFoundException exception) {
+            if (settingsMessage != null) {
+                settingsMessage.setText("No Android file picker is available on this device.");
+            }
         }
     }
 

@@ -45,9 +45,9 @@ Android updates must be signed with the same long-lived key as the initial insta
 
    Set the two password secrets through GitHub's secret form or `gh secret set`; never put password values directly in a command-line argument.
 
-3. After the secrets exist, run **Publish Youtv F-Droid repository** on the `youtv` branch, or push a change under `youtv/`. The workflow builds a release-signed APK, generates and verifies the signed F-Droid v1/v2 indexes with `fdroidserver`, and publishes the F-Droid-only Pages site. If an earlier run happened before the secrets were added, rerun the workflow after adding them.
+3. After the secrets exist, run **Publish Youtv F-Droid repository** on the `youtv` branch, or push a change to that branch. The workflow builds a release-signed APK, generates and verifies the signed F-Droid v1/v2 indexes with `fdroidserver`, and publishes the F-Droid-only Pages site. If an earlier run happened before the secrets were added, rerun the workflow after adding them.
 
-This workflow needs only the three Youtv secrets above. It does not need Yousub's CRX signing secret or any GPG keys. If Youtv signing is unavailable or a build fails, the workflow preserves the last published F-Droid repository when one exists. Yousub releases are separate GitHub Releases and do not share this publishing workflow.
+This workflow needs only the three Youtv secrets above. If Youtv signing is unavailable or a build fails, the workflow preserves the last published F-Droid repository when one exists.
 
 ## Update Youtv
 

@@ -9,9 +9,14 @@ Youtv uses Google's OAuth 2.0 **device authorization flow**. The TV displays a s
 3. **Configure branding and data access.** Give the consent screen an app name and support contact. Add the least-privilege scope `https://www.googleapis.com/auth/youtube.readonly`. Youtv only requests read access to the signed-in account's subscriptions.
 4. **Create the device OAuth client.** Under OAuth clients, select the client type named **TVs and Limited Input Devices** (sometimes displayed as TV / limited-input device). This app sends the client ID to Google's device-code and token endpoints. It does not use an embedded password form, redirect URI, or client secret.
 5. **Create an API key** for YouTube Data API v3, and restrict it to that API. If applying Android application restrictions, use package name `com.patrickbuhagiar.youtv` and the SHA-1 fingerprint for the certificate that signs the installed build. Debug and release builds have different fingerprints.
-6. On the Android device, open **Youtv → Settings**, paste the API key and OAuth client ID, and save. Choose **Sign in with Google**, then visit the shown verification URL on another device and enter the displayed code.
+6. On the Android device, open **Youtv → Settings** and enter the API key. Enter the OAuth client ID manually, or choose **Import OAuth client JSON** and select the file using Android's document picker. Save settings.
+7. Choose **Sign in with Google**, then visit the Google verification URL shown by Youtv on another device and enter the displayed code.
+
+Youtv reads only the `client_id` field from a selected OAuth client JSON file, whether it is at the root or under the standard `installed` or `web` object. It does not import a user token or save a client secret; the API key remains a separate setting. The file is read through Android's Storage Access Framework, so Youtv does not request broad storage permissions.
 
 Never commit an API key intended to be restricted, a client secret, a signing key, or a user token. The OAuth client ID is an app identifier, not a secret, but it is configured locally rather than bundled here. Do not share the one-time device code with anyone other than the account owner.
+
+Youtv uses Google's standard OAuth device flow. The device-code request returns both the code and its verification URL, and Youtv must display that URL for the code to be valid. SmartTube uses a separate YouTube sign-in service, so `https://yt.be/activate` is not assumed to accept a Google device-flow code.
 
 ## Personal testing limitations
 

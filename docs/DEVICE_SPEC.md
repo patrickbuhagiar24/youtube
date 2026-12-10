@@ -5,7 +5,7 @@ This summary is based on the uploaded Device Info HW report `Amlogic_p291.html`.
 | Area | Reported specification | App implication |
 | --- | --- | --- |
 | Board / SoC | Amlogic p291; S905-series, quad-core ARM Cortex-A53 | No native code or heavyweight framework required. |
-| Android | Android 9, API 28 reported; report also flags a spoofed/fake newer version | `minSdk 23`, `targetSdk 28`; use API 28 behavior as the reliable baseline. |
+| Android | Android 9, API 28 reported; report also flags a spoofed/fake newer version | `minSdk 23`, `targetSdk 33`; use API 28 behavior as the reliable baseline. |
 | ABI | 32-bit `armeabi-v7a` | Pure Java app; no 64-bit native dependency. |
 | Memory / storage | 1 GB RAM, 8 GB flash | 12 search results, modest thumbnail cache, no bundled video assets or local database. |
 | Display | 720 × 1280 report resolution, 160 dpi / mdpi, 60 Hz | Responsive layouts; no fixed orientation. D-pad focus and touch input both supported. |
