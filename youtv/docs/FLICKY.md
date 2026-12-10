@@ -1,6 +1,6 @@
 # Install Youtv through Flicky
 
-Flicky is an Android TV client for F-Droid-compatible repositories. It does not publish an APK by itself. Youtv is published in the self-hosted repository below; it is not (at this time) listed in the official F-Droid repository.
+Flicky is an Android TV client for F-Droid-compatible repositories. It does not publish an APK by itself. Youtv's intended install channel is the self-hosted repository below; its first publication requires the Android release-signing secrets and a successful Pages workflow. It is not (at this time) listed in the official F-Droid repository.
 
 ## Repository address
 
@@ -45,9 +45,9 @@ Android updates must be signed with the same long-lived key as the initial insta
 
    Set the two password secrets through GitHub's secret form or `gh secret set`; never put password values directly in a command-line argument.
 
-3. After the secrets exist, rerun the **Publish Yousub APT and Youtv F-Droid repositories** workflow run on the `youtv` branch (or push a Youtv release update). The workflow builds a release-signed APK, generates the F-Droid v1/v2 indexes with `fdroidserver`, and deploys the combined site while retaining Yousub's APT repository. If the first automatic run happened before secrets were added, use **Re-run all jobs** on that run.
+3. After the secrets exist, run **Publish Youtv F-Droid repository** on the `youtv` branch, or push a change under `youtv/`. The workflow builds a release-signed APK, generates and verifies the signed F-Droid v1/v2 indexes with `fdroidserver`, and publishes the F-Droid-only Pages site. If an earlier run happened before the secrets were added, rerun the workflow after adding them.
 
-The workflow also needs the existing Yousub publishing secrets used by the APT publisher (`YOUSUB_CRX_PRIVATE_KEY`, `GPG_PRIVATE_KEY`, and `GPG_PASSPHRASE`). Youtv's build is optional for the APT publisher: if its signing secrets are missing or its build fails, Yousub can still publish, and the workflow retains the last published F-Droid repository when one exists. A new Youtv repository is deployed only after the APK and F-Droid indexes are signed and verified. The first Youtv publication requires the three Youtv secrets above.
+This workflow needs only the three Youtv secrets above. It does not need Yousub's CRX signing secret or any GPG keys. If Youtv signing is unavailable or a build fails, the workflow preserves the last published F-Droid repository when one exists. Yousub releases are separate GitHub Releases and do not share this publishing workflow.
 
 ## Update Youtv
 
