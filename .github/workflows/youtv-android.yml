@@ -2,13 +2,9 @@ name: Youtv Android
 
 on:
   push:
-    paths:
-      - 'youtv/**'
-      - '.github/workflows/youtv-android.yml'
+    branches: [youtv]
   pull_request:
-    paths:
-      - 'youtv/**'
-      - '.github/workflows/youtv-android.yml'
+    branches: [youtv]
   workflow_dispatch:
 
 permissions:
@@ -40,13 +36,12 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Assemble debug and release APKs
-        working-directory: youtv
         run: ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
         with:
           name: youtv-debug-apk
-          path: youtv/app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

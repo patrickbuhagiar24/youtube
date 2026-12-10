@@ -3,10 +3,6 @@ name: Publish Youtv F-Droid repository
 on:
   push:
     branches: [youtv]
-    paths:
-      - 'youtv/**'
-      - '.github/workflows/publish-youtv-fdroid.yml'
-      - '.github/scripts/retain-youtv-repo.py'
   workflow_dispatch:
 
 permissions:
@@ -73,7 +69,7 @@ jobs:
           YOUTV_RELEASE_KEY_PASSWORD: ${{ secrets.YOUTV_RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          test -n "$YOUTV_RELEASE_KEYSTORE_BASE64" || { echo 'Add the YOUTV_RELEASE_KEYSTORE_BASE64 repository secret (see youtv/docs/FLICKY.md).' >&2; exit 1; }
+          test -n "$YOUTV_RELEASE_KEYSTORE_BASE64" || { echo 'Add the YOUTV_RELEASE_KEYSTORE_BASE64 repository secret (see docs/FLICKY.md).' >&2; exit 1; }
           test -n "$YOUTV_RELEASE_STORE_PASSWORD" || { echo 'Add the YOUTV_RELEASE_STORE_PASSWORD repository secret.' >&2; exit 1; }
           test -n "$YOUTV_RELEASE_KEY_PASSWORD" || { echo 'Add the YOUTV_RELEASE_KEY_PASSWORD repository secret.' >&2; exit 1; }
           keystore="$RUNNER_TEMP/youtv-release.jks"
@@ -83,7 +79,7 @@ jobs:
 
       - name: Build and verify the signed release APK
         if: steps.signing-secrets.outputs.available == 'true'
-        working-directory: youtv-source/youtv
+        working-directory: youtv-source
         env:
           YOUTV_RELEASE_STORE_FILE: ${{ runner.temp }}/youtv-release.jks
           YOUTV_RELEASE_STORE_PASSWORD: ${{ secrets.YOUTV_RELEASE_STORE_PASSWORD }}
@@ -98,7 +94,7 @@ jobs:
 
       - name: Generate the signed F-Droid repository index
         if: steps.signing-secrets.outputs.available == 'true'
-        working-directory: youtv-source/youtv
+        working-directory: youtv-source
         env:
           YOUTV_RELEASE_STORE_FILE: ${{ runner.temp }}/youtv-release.jks
           YOUTV_RELEASE_STORE_PASSWORD: ${{ secrets.YOUTV_RELEASE_STORE_PASSWORD }}
