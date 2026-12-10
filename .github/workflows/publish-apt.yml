@@ -1,10 +1,10 @@
-name: Publish signed APT repository
+name: Publish Yousub APT and Youtv F-Droid repositories
 
-# Published on merge to main (and on demand). There are no release tags: the version
-# comes from manifest.json, and this run builds the signed package itself.
+# A main/youtv push (or manual run) publishes both projects. Youtv is always
+# built from the youtv branch; Yousub's package version still comes from manifest.json.
 on:
   push:
-    branches: [main]
+    branches: [main, youtv]
   workflow_dispatch:
 
 permissions:
@@ -20,8 +20,212 @@ jobs:
     uses: ./.github/workflows/build-extension.yml
     secrets: inherit
 
+  build-youtv:
+    name: Build signed Youtv F-Droid repository (optional)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    outputs:
+      ready: ${{ steps.ready.outputs.value }}
+    steps:
+      - name: Check out Youtv source
+        uses: actions/checkout@v7
+        with:
+          ref: youtv
+          path: youtv-source
+
+      - name: Check for Youtv release signing secrets
+        id: signing-secrets
+        env:
+          YOUTV_RELEASE_KEYSTORE_BASE64: ${{ secrets.YOUTV_RELEASE_KEYSTORE_BASE64 }}
+          YOUTV_RELEASE_STORE_PASSWORD: ${{ secrets.YOUTV_RELEASE_STORE_PASSWORD }}
+          YOUTV_RELEASE_KEY_PASSWORD: ${{ secrets.YOUTV_RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$YOUTV_RELEASE_KEYSTORE_BASE64" ] && [ -n "$YOUTV_RELEASE_STORE_PASSWORD" ] && [ -n "$YOUTV_RELEASE_KEY_PASSWORD" ]; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'available=false' >> "$GITHUB_OUTPUT"
+            echo 'Youtv signing secrets are not configured; the optional F-Droid build is skipped.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Set up JDK 17
+        if: steps.signing-secrets.outputs.available == 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        if: steps.signing-secrets.outputs.available == 'true'
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK platform
+        if: steps.signing-secrets.outputs.available == 'true'
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+
+      - name: Set up Gradle
+        if: steps.signing-secrets.outputs.available == 'true'
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Load the release signing key
+        if: steps.signing-secrets.outputs.available == 'true'
+        env:
+          YOUTV_RELEASE_KEYSTORE_BASE64: ${{ secrets.YOUTV_RELEASE_KEYSTORE_BASE64 }}
+          YOUTV_RELEASE_STORE_PASSWORD: ${{ secrets.YOUTV_RELEASE_STORE_PASSWORD }}
+          YOUTV_RELEASE_KEY_PASSWORD: ${{ secrets.YOUTV_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$YOUTV_RELEASE_KEYSTORE_BASE64" || { echo 'Add the YOUTV_RELEASE_KEYSTORE_BASE64 repository secret (see youtv/docs/FLICKY.md).' >&2; exit 1; }
+          test -n "$YOUTV_RELEASE_STORE_PASSWORD" || { echo 'Add the YOUTV_RELEASE_STORE_PASSWORD repository secret.' >&2; exit 1; }
+          test -n "$YOUTV_RELEASE_KEY_PASSWORD" || { echo 'Add the YOUTV_RELEASE_KEY_PASSWORD repository secret.' >&2; exit 1; }
+          keystore="$RUNNER_TEMP/youtv-release.jks"
+          printf '%s' "$YOUTV_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+          keytool -list -keystore "$keystore" -storepass:env YOUTV_RELEASE_STORE_PASSWORD -alias youtv >/dev/null
+
+      - name: Build and verify the signed release APK
+        if: steps.signing-secrets.outputs.available == 'true'
+        working-directory: youtv-source/youtv
+        env:
+          YOUTV_RELEASE_STORE_FILE: ${{ runner.temp }}/youtv-release.jks
+          YOUTV_RELEASE_STORE_PASSWORD: ${{ secrets.YOUTV_RELEASE_STORE_PASSWORD }}
+          YOUTV_RELEASE_KEY_ALIAS: youtv
+          YOUTV_RELEASE_KEY_PASSWORD: ${{ secrets.YOUTV_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon :app:assembleRelease
+          apk=app/build/outputs/apk/release/app-release.apk
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+
+      - name: Generate the signed F-Droid repository index
+        if: steps.signing-secrets.outputs.available == 'true'
+        working-directory: youtv-source/youtv
+        env:
+          YOUTV_RELEASE_STORE_FILE: ${{ runner.temp }}/youtv-release.jks
+          YOUTV_RELEASE_STORE_PASSWORD: ${{ secrets.YOUTV_RELEASE_STORE_PASSWORD }}
+          YOUTV_RELEASE_KEY_PASSWORD: ${{ secrets.YOUTV_RELEASE_KEY_PASSWORD }}
+          FDROID_ROOT: ${{ runner.temp }}/youtv-fdroid
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release.apk
+          mkdir -p "$FDROID_ROOT/repo/icons" "$FDROID_ROOT/metadata" "$FDROID_ROOT/config"
+          cp "$apk" "$FDROID_ROOT/repo/app-release.apk"
+          cp fdroid/metadata/com.patrickbuhagiar.youtv.yml "$FDROID_ROOT/metadata/"
+          cp fdroid/config/categories.yml fdroid/config/antiFeatures.yml "$FDROID_ROOT/config/"
+          cp app/src/main/res/drawable-nodpi/ic_youtv_app.png "$FDROID_ROOT/repo/icons/icon.png"
+
+          python3 -m venv "$RUNNER_TEMP/fdroid-venv"
+          "$RUNNER_TEMP/fdroid-venv/bin/pip" install --disable-pip-version-check --no-cache-dir 'fdroidserver==2.4.6'
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          export YOUTV_REPO_URL='https://patrickbuhagiar24.github.io/youtube/fdroid/repo'
+          export YOUTV_RELEASE_KEY_ALIAS=youtv
+          "$RUNNER_TEMP/fdroid-venv/bin/python" - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import yaml
+
+          root = Path(os.environ['FDROID_ROOT'])
+          apk = Path('app/build/outputs/apk/release/app-release.apk')
+          aapt = Path(os.environ['ANDROID_HOME']) / 'build-tools' / '35.0.0' / 'aapt'
+          badging = subprocess.check_output([str(aapt), 'dump', 'badging', str(apk)], text=True)
+          match = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']*)'", badging, re.MULTILINE)
+          if not match or match.group(1) != 'com.patrickbuhagiar.youtv' or not match.group(3):
+              raise SystemExit('Could not read the expected Youtv package/version from the release APK.')
+          version = {'packageName': match.group(1), 'versionCode': int(match.group(2)), 'versionName': match.group(3)}
+          metadata_path = root / 'metadata' / 'com.patrickbuhagiar.youtv.yml'
+          metadata = yaml.safe_load(metadata_path.read_text(encoding='utf-8'))
+          metadata['CurrentVersion'] = version['versionName']
+          metadata['CurrentVersionCode'] = version['versionCode']
+          metadata_path.write_text(yaml.safe_dump(metadata, sort_keys=False, allow_unicode=True), encoding='utf-8')
+          (root / 'repo-version.json').write_text(json.dumps(version, sort_keys=True) + '\n', encoding='utf-8')
+          PY
+
+          "$RUNNER_TEMP/fdroid-venv/bin/python" - <<'PY'
+          import os
+          from pathlib import Path
+          import yaml
+
+          root = Path(os.environ['FDROID_ROOT'])
+          config = {
+              'repo_url': os.environ['YOUTV_REPO_URL'],
+              'repo_name': 'Youtv',
+              'repo_description': 'Self-hosted F-Droid-compatible repository for the Youtv Android TV player.',
+              'repo_icon': 'icon.png',
+              'repo_maxage': 0,
+              'archive_older': 0,
+              'keystore': os.environ['YOUTV_RELEASE_STORE_FILE'],
+              'keystorepass': os.environ['YOUTV_RELEASE_STORE_PASSWORD'],
+              'keypass': os.environ['YOUTV_RELEASE_KEY_PASSWORD'],
+              'repo_keyalias': os.environ['YOUTV_RELEASE_KEY_ALIAS'],
+          }
+          path = root / 'config.yml'
+          path.write_text(yaml.safe_dump(config, sort_keys=False), encoding='utf-8')
+          path.chmod(0o600)
+          PY
+
+          cert_report="$RUNNER_TEMP/youtv-cert-report.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > "$cert_report"
+          fingerprint=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$cert_report" | head -n 1 | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')
+          [[ "$fingerprint" =~ ^[A-F0-9]{64}$ ]] || { echo 'Could not extract the release certificate SHA-256 fingerprint.' >&2; exit 1; }
+          printf '%s\n' "$fingerprint" > "$FDROID_ROOT/repo-key-fingerprint.txt"
+
+          cd "$FDROID_ROOT"
+          "$RUNNER_TEMP/fdroid-venv/bin/fdroid" lint com.patrickbuhagiar.youtv
+          "$RUNNER_TEMP/fdroid-venv/bin/fdroid" update --clean --pretty --rename-apks
+          test -s repo/index-v1.jar
+          test -s repo/index-v2.json
+          test -s repo/entry.jar
+          jarsigner -verify repo/index-v1.jar >/dev/null
+          jarsigner -verify repo/entry.jar >/dev/null
+          test -n "$(find repo -maxdepth 1 -type f -name 'com.patrickbuhagiar.youtv_*.apk' -print -quit)"
+          rm -f config.yml "$RUNNER_TEMP/youtv-release.jks"
+
+      - name: Upload signed F-Droid repository
+        if: steps.signing-secrets.outputs.available == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: youtv-fdroid-repo
+          path: |
+            ${{ runner.temp }}/youtv-fdroid/repo
+            ${{ runner.temp }}/youtv-fdroid/repo-key-fingerprint.txt
+            ${{ runner.temp }}/youtv-fdroid/repo-version.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Mark the signed repository as ready
+        id: ready
+        if: steps.signing-secrets.outputs.available == 'true'
+        run: echo 'value=true' >> "$GITHUB_OUTPUT"
+
+      - name: Remove temporary signing material
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/youtv-release.jks" "$RUNNER_TEMP/youtv-fdroid/config.yml"
+          rm -rf "$RUNNER_TEMP/fdroid-venv"
+
+      - name: Summarize optional Youtv build
+        if: always()
+        env:
+          SIGNING_AVAILABLE: ${{ steps.signing-secrets.outputs.available }}
+          REPOSITORY_READY: ${{ steps.ready.outputs.value }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [ "$REPOSITORY_READY" = 'true' ]; then
+            echo 'The signed Youtv F-Droid repository is ready for Pages.' >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$SIGNING_AVAILABLE" = 'false' ]; then
+            echo 'Youtv was not rebuilt because its release-signing secrets are missing. The APT publication can continue independently.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The optional Youtv build did not produce a repository (job status: $JOB_STATUS). The APT publication can continue independently." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   publish:
-    needs: build
+    needs: [build, build-youtv]
+    if: always() && needs.build.result == 'success'
     runs-on: ubuntu-latest
     # The Pages deployment target: actions/deploy-pages looks for its artifact through the
     # environment, and the repository's Pages settings must point at "GitHub Actions".
@@ -65,6 +269,50 @@ jobs:
           test -n "$(find release -name 'yousub_*.deb' -print -quit)"
           (cd release && sha256sum -c checksums.txt)
 
+      - name: Download the signed Youtv F-Droid repository
+        id: youtv-artifact
+        if: needs.build-youtv.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: youtv-fdroid-repo
+          path: release/youtv-fdroid
+
+      - name: Determine whether a new Youtv repository artifact is available
+        id: youtv-repo-status
+        if: always()
+        env:
+          BUILD_READY: ${{ needs.build-youtv.outputs.ready }}
+          ARTIFACT_OUTCOME: ${{ steps.youtv-artifact.outcome }}
+        run: |
+          set -euo pipefail
+          fingerprint=''
+          if [ -f release/youtv-fdroid/repo-key-fingerprint.txt ]; then
+            fingerprint=$(tr -d '\r\n' < release/youtv-fdroid/repo-key-fingerprint.txt)
+          fi
+          if [ "$BUILD_READY" = 'true' ] \
+              && [ "$ARTIFACT_OUTCOME" = 'success' ] \
+              && [ -s release/youtv-fdroid/repo-version.json ] \
+              && [ -s release/youtv-fdroid/repo/index-v1.jar ] \
+              && [ -s release/youtv-fdroid/repo/index-v2.json ] \
+              && [ -s release/youtv-fdroid/repo/entry.jar ] \
+              && [[ "$fingerprint" =~ ^[A-F0-9]{64}$ ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Retain the currently published Youtv repository
+        id: retained-youtv
+        if: steps.youtv-repo-status.outputs.ready != 'true'
+        env:
+          YOUTV_REPO_URL: https://patrickbuhagiar24.github.io/youtube/fdroid/repo
+          YOUTV_FINGERPRINT_URL: https://patrickbuhagiar24.github.io/youtube/fdroid/repo-key-fingerprint.txt
+        run: |
+          set -euo pipefail
+          rm -rf release/youtv-fdroid
+          python3 .github/scripts/retain-youtv-repo.py release/youtv-fdroid
+
       - name: Check whether this version is already published
         id: version
         env:
@@ -87,12 +335,80 @@ jobs:
             echo "already=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Skip an unchanged version
-        if: steps.version.outputs.already == 'true'
-        run: echo "yousub ${{ steps.version.outputs.version }} is already published; nothing to deploy."
+      - name: Check whether this Youtv release is already published
+        id: youtv-version
+        env:
+          BUILD_READY: ${{ steps.youtv-repo-status.outputs.ready }}
+        run: |
+          set -euo pipefail
+          if [ "$BUILD_READY" != 'true' ]; then
+            echo 'already=true' >> "$GITHUB_OUTPUT"
+            echo 'Youtv has no new build; the existing repository will be retained when present.'
+            exit 0
+          fi
+
+          new_version_code=$(python3 -c "import json; print(json.load(open('release/youtv-fdroid/repo-version.json'))['versionCode'])")
+          new_version_name=$(python3 -c "import json; print(json.load(open('release/youtv-fdroid/repo-version.json'))['versionName'])")
+          [[ "$new_version_code" =~ ^[0-9]+$ ]] && [ "$new_version_code" -gt 0 ]
+          [ -n "$new_version_name" ]
+          remote_index="$RUNNER_TEMP/youtv-current-index-v1.jar"
+          cache_bust=$(date +%s)
+          index_v1_status=$(curl --silent --show-error --location --retry 2 --retry-delay 2 --max-time 30 \
+            -o "$remote_index" -w '%{http_code}' \
+            "https://patrickbuhagiar24.github.io/youtube/fdroid/repo/index-v1.jar?cb=$cache_bust")
+          index_v2_status=$(curl --silent --show-error --location --retry 2 --retry-delay 2 --max-time 30 \
+            -o /dev/null -w '%{http_code}' \
+            "https://patrickbuhagiar24.github.io/youtube/fdroid/repo/index-v2.json?cb=$cache_bust")
+          old_version_code=0
+          old_version_name=''
+          if [ "$index_v1_status" = '200' ] && [ "$index_v2_status" = '200' ]; then
+            read -r old_version_code old_version_name < <(python3 - "$remote_index" <<'PY'
+          import json
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1]) as index:
+              data = json.loads(index.read('index-v1.json'))
+          packages = data.get('packages', {}).get('com.patrickbuhagiar.youtv', [])
+          latest = max(packages, key=lambda package: int(package.get('versionCode', 0)), default={})
+          print(int(latest.get('versionCode', 0)), latest.get('versionName', ''))
+          PY
+          )
+          elif [ "$index_v1_status" != '404' ] || [ "$index_v2_status" != '404' ]; then
+            echo "The current Youtv repository is incomplete (index-v1.jar=$index_v1_status, index-v2.json=$index_v2_status)." >&2
+            exit 1
+          fi
+
+          if [ "$new_version_code" -lt "$old_version_code" ]; then
+            echo 'Refusing to publish an older Youtv versionCode over the current Flicky repository.' >&2
+            exit 1
+          elif [ "$new_version_code" -eq "$old_version_code" ]; then
+            if [ "$new_version_name" != "$old_version_name" ]; then
+              echo 'Increase versionCode whenever versionName changes.' >&2
+              exit 1
+            fi
+            echo 'already=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'already=false' >> "$GITHUB_OUTPUT"
+          fi
+          echo "newVersionCode=$new_version_code" >> "$GITHUB_OUTPUT"
+
+      - name: Decide whether either repository needs deployment
+        id: deployment-needed
+        run: |
+          if [ "${{ steps.version.outputs.already }}" = 'true' ] && [ "${{ steps.youtv-version.outputs.already }}" = 'true' ]; then
+            echo 'deploy=false' >> "$GITHUB_OUTPUT"
+            echo 'Both Yousub and Youtv versions are already published.'
+          else
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip unchanged versions
+        if: steps.deployment-needed.outputs.deploy == 'false'
+        run: echo 'No new Yousub or Youtv version; keeping the current Pages deployment.'
 
       - name: Build repository metadata
-        if: steps.version.outputs.already != 'true'
+        if: steps.deployment-needed.outputs.deploy == 'true'
         run: |
           set -euo pipefail
           mkdir -p site/pool/main/y/yousub site/dists/stable/main/binary-all/by-hash
@@ -121,6 +437,22 @@ jobs:
               <code>yousub.sources</code> and the verified archive key. See the
               <a href="https://github.com/patrickbuhagiar24/youtube">installation instructions</a>.</p>
             <p>Always verify the 40-character key fingerprint through an independent channel before installing.</p>
+          EOF
+          if [ -s ../release/youtv-fdroid/repo/index-v1.jar ]; then
+            cat >> index.html <<'EOF'
+            <h2>Youtv for Android TV</h2>
+            <p>Install with Flicky by adding the
+              <a href="fdroid/repo">Youtv F-Droid-compatible repository</a>.
+              Verify its SHA-256 signing fingerprint at
+              <a href="fdroid/repo-key-fingerprint.txt">this link</a>.</p>
+          EOF
+          else
+            cat >> index.html <<'EOF'
+            <h2>Youtv for Android TV</h2>
+            <p>The F-Droid-compatible repository has not been published yet.</p>
+          EOF
+          fi
+          cat >> index.html <<'EOF'
           </body>
           </html>
           EOF
@@ -167,8 +499,33 @@ jobs:
               (root / 'Release').write_text('\n'.join(fields) + '\n', encoding='utf-8')
           PY
 
+      - name: Add Youtv to the combined Pages site
+        if: >-
+          steps.deployment-needed.outputs.deploy == 'true' &&
+          (steps.youtv-repo-status.outputs.ready == 'true' || steps.retained-youtv.outputs.available == 'true')
+        run: |
+          set -euo pipefail
+          test -s release/youtv-fdroid/repo/index-v1.jar
+          test -s release/youtv-fdroid/repo/index-v2.json
+          test -s release/youtv-fdroid/repo-key-fingerprint.txt
+          mkdir -p site/fdroid
+          cp -a release/youtv-fdroid/repo site/fdroid/
+          cp release/youtv-fdroid/repo-key-fingerprint.txt site/fdroid/
+          fingerprint=$(tr -d '\r\n' < site/fdroid/repo-key-fingerprint.txt)
+          [[ "$fingerprint" =~ ^[A-F0-9]{64}$ ]]
+          cat > site/fdroid/index.html <<EOF
+          <!doctype html>
+          <html lang="en"><head><meta charset="utf-8"><title>Youtv Flicky repository</title></head>
+          <body><h1>Youtv F-Droid repository</h1>
+          <p>In Flicky, add <code>https://patrickbuhagiar24.github.io/youtube/fdroid/repo</code>.</p>
+          <p>Verify the repository signing certificate SHA-256 fingerprint:</p>
+          <pre>$fingerprint</pre>
+          <p><a href="repo/index-v2.json">Repository index</a> · <a href="repo-key-fingerprint.txt">Fingerprint file</a></p>
+          </body></html>
+          EOF
+
       - name: Sign the repository
-        if: steps.version.outputs.already != 'true'
+        if: steps.deployment-needed.outputs.deploy == 'true'
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
@@ -211,15 +568,15 @@ jobs:
             rm -rf "$GNUPGHOME"
           fi
 
-      - if: steps.version.outputs.already != 'true'
+      - if: steps.deployment-needed.outputs.deploy == 'true'
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-      - if: steps.version.outputs.already != 'true'
+      - if: steps.deployment-needed.outputs.deploy == 'true'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: site
           include-hidden-files: true
       - name: Check the artifact the deploy step will look for
-        if: steps.version.outputs.already != 'true'
+        if: steps.deployment-needed.outputs.deploy == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -240,6 +597,6 @@ jobs:
             | head -c 300 | sed 's/^/  run-scoped: /'
 
       - name: Deploy GitHub Pages
-        if: steps.version.outputs.already != 'true'
+        if: steps.deployment-needed.outputs.deploy == 'true'
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

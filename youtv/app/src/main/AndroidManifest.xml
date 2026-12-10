@@ -10,7 +10,7 @@
     <application
         android:allowBackup="false"
         android:banner="@drawable/tv_banner"
-        android:icon="@drawable/ic_youtv"
+        android:icon="@drawable/ic_youtv_app"
         android:label="Youtv"
         android:supportsRtl="true"
         android:theme="@style/AppTheme"

@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   assemble:
-    name: Assemble debug APK
+    name: Compile debug and release variants
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -39,12 +39,12 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Assemble debug APK
+      - name: Assemble debug and release APKs
         working-directory: youtv
-        run: ./gradlew --no-daemon :app:assembleDebug
+        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease
 
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: youtv-debug-apk
           path: youtv/app/build/outputs/apk/debug/app-debug.apk

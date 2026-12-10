@@ -22,6 +22,11 @@ __pycache__/
 /youtv/build/
 /youtv/app/build/
 /youtv/local.properties
+/youtv/fdroid/repo/
+/youtv/fdroid/config.yml
+/youtv/fdroid/keystore.*
+*.jks
+*.keystore
 /youtv/*.apk
 /youtv/*.aab
 *.iml
