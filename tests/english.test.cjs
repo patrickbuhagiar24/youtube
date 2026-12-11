@@ -24,8 +24,7 @@ test('the display name is "Yousub" and internal identifiers stay unchanged', () 
   // User-facing text only: code identifiers (YOUSUB.*, YOUSUB_CRX_PRIVATE_KEY) and package paths keep their names.
   // Documentation and package descriptions are user-facing prose; code identifiers such as
   // YOUSUB.DRIVE_FILE and YOUSUB_CRX_PRIVATE_KEY keep their original spelling.
-  const userFacing = [fs.readFileSync('debian/control', 'utf8'), fs.readFileSync('debian/copyright', 'utf8'),
-    fs.readFileSync('README.md', 'utf8')].join('\n');
+  const userFacing = [fs.readFileSync('CHANGELOG.md', 'utf8'), fs.readFileSync('README.md', 'utf8')].join('\n');
   assert.doesNotMatch(userFacing, /\bYOUSUB\b/);
   assert.match(fs.readFileSync('shared.js', 'utf8'), /var YOUSUB = Object\.freeze/);
   assert.match(fs.readFileSync('YouTube.json', 'utf8'), /"application": "Yousub"/);
@@ -42,7 +41,7 @@ test('project text uses the Yousub name and English only', () => {
 });
 
 test('the project contains no CLI program or native messaging host', () => {
-  for (const removed of ['Makefile', 'packaging', 'scripts', 'docs', 'service-account.example.json', 'google-drive.json']) {
+  for (const removed of ['Makefile', 'packaging', 'scripts', 'docs', 'debian', 'service-account.example.json', 'google-drive.json']) {
     assert.ok(!fs.existsSync(removed), `${removed} must not exist in a browser-extension-only project`);
   }
   for (const file of walk('.')) {
@@ -50,24 +49,6 @@ test('the project contains no CLI program or native messaging host', () => {
     const text = fs.readFileSync(file, 'utf8');
     assert.doesNotMatch(text, /sendNativeMessage|nativeMessaging|native-messaging-host|cli\.py|config_store|apt-repository/, `CLI reference remains in ${file}`);
   }
-});
-
-test('the Debian package only registers the signed CRX', () => {
-  const control = fs.readFileSync('debian/control', 'utf8');
-  assert.match(control, /^Package: yousub$/m);
-  assert.doesNotMatch(control, /Depends:.*python/);
-  // One file, owned and removed by dpkg: the package needs no maintainer scripts, and a script that
-  // the build does not copy into DEBIAN would never run (that was true of the ones removed here).
-  assert.equal(fs.existsSync('debian/postinst'), false);
-  assert.equal(fs.existsSync('debian/postrm'), false);
-  const workflow = fs.readFileSync('.github/workflows/build-extension.yml', 'utf8');
-  assert.match(workflow, /dpkg-deb --root-owner-group/);
-  assert.match(workflow, /yousub_\${VERSION}_all\.deb/);
-  assert.match(workflow, /yousub_\*\.deb/);
-  assert.match(workflow, /usr\/share\/google-chrome\/extensions/);
-  // The path may be named in a comment; nothing may be installed or created there.
-  assert.doesNotMatch(workflow, /(install|cp|mkdir)[^\n]*usr\/share\/chromium/);
-  assert.match(workflow, /usr\/share\/yousub\/extension-id/);
 });
 
 test('manifest describes the Chrome extension and declares every asset', () => {
@@ -246,54 +227,34 @@ test('configuration is one cached file, not a folder scan', () => {
   assert.match(loader, /version: VERSION/);
 });
 
-test('the APT repository workflow is signed and deployed through Pages', () => {
-  const text = fs.readFileSync('.github/workflows/publish-apt.yml', 'utf8');
-  assert.match(text, /GPG_PRIVATE_KEY: \$\{\{ secrets\.GPG_PRIVATE_KEY \}\}/);
-  assert.match(text, /GPG_PASSPHRASE: \$\{\{ secrets\.GPG_PASSPHRASE \}\}/);
-  assert.match(text, /Suites: stable/);
-  // One suite only: "stonking" was an alias and is gone.
-  assert.match(text, /for suite in \('stable',\):/);
-  assert.match(text, /for suite in stable; do/);
-  assert.doesNotMatch(text, /stonking/);
-  assert.match(text, /Signed-By: \/etc\/apt\/keyrings\/yousub\.gpg/);
-  assert.match(text, /actions\/deploy-pages/);
-  assert.match(text, /gpgv --keyring/);
-  assert.doesNotMatch(text, /Trusted: yes/);
+test('the documentation installs from a release, not from a package repository', () => {
   const readme = fs.readFileSync('README.md', 'utf8');
-  assert.match(readme, /^## Install from the APT repository$/m);
-  assert.match(readme, /patrickbuhagiar24\.github\.io\/youtube\/yousub\.sources/);
-  assert.doesNotMatch(readme, /github\.com\/patrickbuhagiar24\/youtube\/releases/);
-  assert.match(text, /gh run download/);
-  assert.match(text, /sha256sum -c checksums\.txt/);
-  assert.doesNotMatch(text, /gh release/);
+  assert.match(readme, /^## Install from a release$/m);
+  assert.match(readme, /github\.com\/patrickbuhagiar24\/youtube\/releases/);
+  assert.match(readme, /gh release download/);
+  assert.match(readme, /sha256sum -c checksums\.txt/);
+  assert.match(readme, /^### If the extension does not appear$/m);
+  // The package repository, its keyring and the Pages site are gone for good.
+  assert.doesNotMatch(readme, /apt(-get)? (install|update)|apt-key|dpkg|\.deb\b|github\.io\//);
 });
 
-test('releases are Pages-only: no release tags and no GitHub Releases', () => {
-  const publish = fs.readFileSync('.github/workflows/publish-apt.yml', 'utf8');
-  const build = fs.readFileSync('.github/workflows/build-extension.yml', 'utf8');
-  for (const text of [publish, build]) {
-    assert.doesNotMatch(text, /tags: \['v\*'\]/, 'no workflow may trigger on version tags');
-    assert.doesNotMatch(text, /github\.ref_name|head_branch == \\?"\$TAG/, 'no workflow may resolve a tag');
-    assert.doesNotMatch(text, /gh release|softprops\/action-gh-release|actions\/create-release/, 'no GitHub Releases');
-  }
-  // Merging to yousub publishes (the repository default branch, once called main); a manual run
-  // can target any branch, which Pages accepts.
-  assert.match(publish, /on:\n {2}push:\n {4}branches: \[yousub\]\n {2}workflow_dispatch:/);
-  // The version comes from manifest.json, and an unchanged version is not redeployed.
-  assert.doesNotMatch(publish, /github\.ref == 'refs\/heads\/(main|yousub)'/);
-  assert.match(publish, /uses: \.\/\.github\/workflows\/build-extension\.yml/);
-  // Without this the called workflow cannot see YOUSUB_CRX_PRIVATE_KEY / GPG secrets.
-  assert.match(publish, /secrets: inherit/);
-  assert.match(publish, /needs: build/);
-  assert.match(publish, /already/);
-  assert.match(build, /on:\n {2}workflow_call:\n {2}workflow_dispatch:/);
-  // The publish job receives its artifact from the build job of the same run, falling back to
-  // this run's id when the reusable workflow does not expose its own.
-  assert.match(publish, /run_id="\$\{\{ needs\.build\.outputs\.run_id \|\| github\.run_id \}\}"/);
-  assert.match(publish, /gh run download "\$run_id"/);
+test('merging publishes a GitHub Release tagged with the version', () => {
+  const text = fs.readFileSync('.github/workflows/release.yml', 'utf8');
+  // Merging into the default branch (once called main) publishes; a manual run does the same.
+  assert.match(text, /on:\n {2}push:\n {4}branches: \[yousub\]\n {2}workflow_dispatch:/);
+  assert.doesNotMatch(text, /github\.ref == 'refs\/heads\/(main|yousub)'/);
+  assert.match(text, /uses: \.\/\.github\/workflows\/build-extension\.yml/);
+  // Without this the called workflow cannot see YOUSUB_CRX_PRIVATE_KEY.
+  assert.match(text, /secrets: inherit/);
+  assert.match(text, /needs: build/);
+  // A version that is already published is skipped, never republished or failed.
+  assert.match(text, /gh release view/);
+  assert.match(text, /gh release create/);
+  assert.match(text, /--title "Yousub \$\{\{ steps\.meta\.outputs\.version \}\}"/);
+  assert.match(text, /--notes-file notes\.md/);
 });
 
-test('the build workflow signs the CRX and does not publish a GitHub Release', () => {
+test('the build workflow signs the CRX and never publishes', () => {
   const text = fs.readFileSync('.github/workflows/build-extension.yml', 'utf8');
   assert.match(text, /YOUSUB_CRX_PRIVATE_KEY: \$\{\{ secrets\.YOUSUB_CRX_PRIVATE_KEY \}\}/);
   assert.match(text, /'dgst', '-sha256', '-sign'/);

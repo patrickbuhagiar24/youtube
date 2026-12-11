@@ -2,7 +2,7 @@
 
 A Manifest V3 Chrome extension that marks the videos and channels you are **not subscribed to** on
 YouTube, so you can see at a glance what you are missing. All interface text is in English. It is
-installed from the signed APT repository below.
+installed from a signed release below.
 
 ## Features
 
@@ -22,61 +22,48 @@ installed from the signed APT repository below.
 - Google Chrome 116 or newer.
 - A YouTube account, for subscription detection.
 
-## Install from the APT repository
+## Install from a release
 
-The signed repository is published at <https://patrickbuhagiar24.github.io/youtube/>: one `stable`
-suite, the `main` component, architecture-independent.
+Every version is published as a GitHub Release:
+<https://github.com/patrickbuhagiar24/youtube/releases>. A release carries one signed build in two
+forms, plus what you need to verify it:
 
-Obtain the **full 40-character signing-key fingerprint** from a trusted maintainer channel, not from
-this website alone. The commands need Bash, `curl`, `gpg` and `sudo`; they keep the key in a private
-temporary directory and ask you to confirm the fingerprint before touching system files.
+| Asset | What it is |
+| --- | --- |
+| `yousub-<version>-unpacked.zip` | the extension files, with the public key written into the manifest |
+| `yousub-<version>.crx` | the same build signed with the repository key, for managed installs |
+| `yousub-public.pem` | the public key the CRX is verified with |
+| `yousub-id.txt` | the extension ID Chrome shows for that key |
+| `checksums.txt` | the SHA-256 of every file in the release |
+
+Download the newest release, verify it, and unpack it somewhere permanent:
 
 ```bash
-(
-  set -euo pipefail
-  tmpdir=$(mktemp -d)
-  trap 'rm -rf "$tmpdir"' EXIT
-  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-    -o "$tmpdir/archive-keyring.gpg" \
-    https://patrickbuhagiar24.github.io/youtube/archive-keyring.gpg
-  fingerprint=$(gpg --batch --with-colons --show-keys "$tmpdir/archive-keyring.gpg" |
-    awk -F: '$1 == "pub" { count++; want = 1; next }
-      want && $1 == "fpr" { print $10; want = 0 }
-      END { if (count != 1) exit 1 }')
-  [[ "$fingerprint" =~ ^[A-F0-9]{40}$ ]] || { echo 'Invalid key fingerprint.' >&2; exit 1; }
-  printf 'Downloaded key fingerprint: %s\n' "$fingerprint"
-  read -r -p 'Enter the independently verified fingerprint: ' expected
-  expected=${expected//[[:space:]]/}
-  [[ "${expected^^}" == "$fingerprint" ]] || { echo 'Fingerprint mismatch; nothing installed.' >&2; exit 1; }
-  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-    -o "$tmpdir/yousub.sources" \
-    https://patrickbuhagiar24.github.io/youtube/yousub.sources
-  sudo install -d -m 0755 /etc/apt/keyrings
-  sudo install -m 0644 "$tmpdir/archive-keyring.gpg" /etc/apt/keyrings/yousub.gpg
-  sudo install -m 0644 "$tmpdir/yousub.sources" /etc/apt/sources.list.d/yousub.sources
-  sudo apt update
-  sudo apt install yousub
-)
+mkdir -p ~/yousub && cd ~/yousub
+gh release download --repo patrickbuhagiar24/youtube \
+  --pattern 'yousub-*' --pattern checksums.txt
+sha256sum -c checksums.txt
+unzip -o yousub-*-unpacked.zip -d unpacked
 ```
 
-Upgrades arrive with `sudo apt update && sudo apt upgrade`. `sudo apt remove yousub` removes the
-registration and leaves the Chrome profile (settings, subscription list, history) untouched.
+`gh` is GitHub's command-line client; the release page lists the same files if it is not installed.
 
-Restart **all** Chrome windows, then open <https://www.youtube.com> and sign in. The package
-registers the CRX in `/usr/share/google-chrome/extensions/`, a directory Chrome reads only at browser
-startup. Chromium is not registered by this package.
+Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the
+`unpacked` folder. Chromium reads the same folder. To update, download the next release and replace
+the contents of that folder: Chrome keeps every setting, because the extension ID comes from the
+signing key and never changes. To remove the extension, use **Remove** in `chrome://extensions`; the
+stored settings stay in your browser profile.
 
 ### If the extension does not appear
 
 ```bash
-dpkg -L yousub                    # files installed by the package
-cat /usr/share/yousub/extension-id # the extension ID Chrome should show
+cat ~/yousub/yousub-id.txt   # the extension ID Chrome should show
 ```
 
 - If `chrome://extensions` lists the extension but it is disabled, enable it there.
 - If Chrome removed it earlier from the Extensions page, the ID stays in that profile's
-  `extensions.external_uninstalls` list and Chrome never re-adds it. Close Chrome, remove the ID from
-  the list in the profile's `Preferences`, then start Chrome again.
+  `extensions.external_uninstalls` list and Chrome never re-adds it. Remove the ID from that list in
+  the profile's `Preferences`, then start Chrome again.
 - A fresh Chrome profile is a supported alternative.
 
 ## Google Drive sync (optional)
@@ -260,28 +247,27 @@ every video of that channel without a reload — on the home feed, on a watch pa
 owner row button) and on a channel page (the copy beside the header button).
 
 `types/yousub.d.ts` is type-only, and the build copies named files, so neither the config, the types
-nor the development dependencies reach the CRX, the ZIP or the `.deb`.
+nor the development dependencies reach the CRX or the ZIP.
 
 ### Release
 
-**No version tags and no GitHub Releases**; GitHub Pages is the only channel.
+Releases are GitHub Releases. There is no package repository to sign and no website to publish.
 
-- Merging into `yousub` (the default branch) runs **Publish signed APT repository**, which calls
-  **Build signed Yousub extension** and deploys the signed repository to Pages in the same run. It can
-  also be started by hand from the Actions tab.
-- The build signs a CRX3 with the secret `YOUSUB_CRX_PRIVATE_KEY`, writes the public key into the
-  manifest of an unpacked ZIP, and builds an extension-only Debian package that registers the CRX. The
-  run uploads the CRX, ZIP, `.deb`, PEM and `checksums.txt` as the `yousub-extension` artifact.
-- The version comes from `manifest.json`; if it is already on Pages the deploy is skipped.
-- The package ships one registration file, `/usr/share/google-chrome/extensions/<id>.json`, and no
-  maintainer scripts: dpkg installs, replaces and removes that file by itself. Files that 2.7.5 and
-  earlier wrote for Chromium or `/opt` are removed as obsolete on upgrade.
+- Merging into `yousub` (the default branch) runs **Release signed extension**, which calls
+  **Build signed Yousub extension** and publishes this run's files as `v<version>`. It can also be
+  started by hand from the Actions tab.
+- The build signs a CRX3 with the secret `YOUSUB_CRX_PRIVATE_KEY` and writes the public key into the
+  manifest of an unpacked ZIP. The run uploads the CRX, ZIP, PEM, `yousub-id.txt` and `checksums.txt`
+  as the `yousub-extension` artifact, and the release job attaches exactly those files.
+- The version comes from `manifest.json`, and the release notes are that version's `CHANGELOG.md`
+  entry — so a published version bumps the manifest and adds a newer entry. If the tag already
+  exists the release is skipped, which makes a re-run, or a merge that does not change the version,
+  a no-op instead of a failure.
 
 Chrome derives the extension ID from the public signing key, so every build keeps the same ID and the
-same browser storage. The ID is printed in the build log, stored in `/usr/share/yousub/extension-id`,
-and published as <https://patrickbuhagiar24.github.io/youtube/extension-id.txt>. Never reuse another
-project's signing key: two packages with the same key register the same file. For local testing, load
-the repository root as an unpacked extension in `chrome://extensions` with Developer mode on.
+same browser storage. The ID is printed in the build log and shipped as `yousub-id.txt` in each
+release. Never reuse another project's signing key. For local testing, load the repository root as an
+unpacked extension in `chrome://extensions` with Developer mode on.
 
 ## License
 

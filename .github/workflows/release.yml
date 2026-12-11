@@ -1,0 +1,97 @@
+name: Release signed extension
+
+# GitHub Releases is the only channel. Merging to yousub builds the signed CRX and publishes it when
+# the version in manifest.json is new; an existing version is skipped, so a push that does not bump
+# the version publishes nothing.
+on:
+  push:
+    branches: [yousub]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # A called workflow does not inherit the caller's secrets implicitly.
+    uses: ./.github/workflows/build-extension.yml
+    secrets: inherit
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read the version and the release notes
+        id: meta
+        run: |
+          set -euo pipefail
+          version=$(python3 -c "import json; print(json.load(open('manifest.json'))['version'])")
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'tag=v%s\n' "$version" >> "$GITHUB_OUTPUT"
+          # The notes are the newest CHANGELOG.md entry, which must describe this version, followed
+          # by the install steps that replace the APT repository.
+          python3 - "$version" > notes.md <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          version = sys.argv[1]
+          text = pathlib.Path('CHANGELOG.md').read_text(encoding='utf-8')
+          match = re.search(rf'^## {re.escape(version)} \u2014 .*?(?=^## |\Z)', text, re.S | re.M)
+          if not match:
+              raise SystemExit(f'CHANGELOG.md has no entry for {version}')
+          sys.stdout.write(match.group(0).rstrip() + '\n')
+          PY
+          cat >> notes.md <<'MD'
+          ## Install
+
+          1. Download `yousub-<version>-unpacked.zip`, unpack it somewhere permanent, open
+             `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and pick the
+             unpacked folder.
+          2. `yousub-id.txt` holds the extension ID. It never changes, so browser storage — settings,
+             subscription list, history — survives every update.
+
+          `yousub-<version>.crx` is the same build signed with the repository key, for managed
+          installs; `yousub-public.pem` is the matching public key, and `checksums.txt` lists the
+          SHA-256 of every file in this release.
+          MD
+
+      - name: Check whether this version is already released
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "${{ steps.meta.outputs.tag }}" > /dev/null 2>&1; then
+            echo 'released=true' >> "$GITHUB_OUTPUT"
+            echo "${{ steps.meta.outputs.tag }} is already published; nothing to do." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'released=false' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download the signed files from this run
+        if: steps.check.outputs.released == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --name yousub-extension --dir release
+          ls -l release
+
+      - name: Publish the release
+        if: steps.check.outputs.released == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "${{ steps.meta.outputs.tag }}" release/* \
+            --title "Yousub ${{ steps.meta.outputs.version }}" \
+            --notes-file notes.md
