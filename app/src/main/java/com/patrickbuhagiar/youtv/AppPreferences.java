@@ -29,4 +29,10 @@ final class AppPreferences {
                 .putString(CLIENT_ID, clientId == null ? "" : clientId.trim())
                 .commit();
     }
+
+    static boolean saveClientId(Context context, String clientId) {
+        return prefs(context).edit()
+                .putString(CLIENT_ID, clientId == null ? "" : clientId.trim())
+                .commit();
+    }
 }

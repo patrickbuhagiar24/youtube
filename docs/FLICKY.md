@@ -55,4 +55,4 @@ Increment `versionCode` and `versionName` in `app/build.gradle.kts` for each new
 
 ## User setup inside Youtv
 
-Installing the APK does not supply Google's API credentials. Each user must enter their own YouTube Data API v3 key and TV / limited-input OAuth client ID in Youtv Settings, then connect a Google account using the one-time device code. See [`OAUTH_PERSONAL.md`](OAUTH_PERSONAL.md).
+Installing the APK does not supply Google's API credentials. Each user must enter their own YouTube Data API v3 key and import the TV / limited-input OAuth client JSON in Youtv Settings, then connect a Google account using the one-time device code. See [`OAUTH_PERSONAL.md`](OAUTH_PERSONAL.md).

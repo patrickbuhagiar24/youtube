@@ -12,12 +12,12 @@ This branch keeps Youtv directly at the repository root. Yousub is maintained in
 - Google OAuth device-code sign-in and a personal account's YouTube subscriptions.
 - Official YouTube embedded playback in Android WebView; the app does not download or extract video streams.
 - D-pad / keyboard-focusable controls, TV launcher category, and a TV banner; the UI also works on touch screens.
-- API key and client ID stored only in app-private preferences. You can import the OAuth client ID from a JSON file using Android's document picker; OAuth access/refresh tokens are encrypted with an AES-GCM key held by Android Keystore.
+- The API key is entered in Settings; the OAuth client ID is supplied only by importing a Google Cloud JSON file through Android's document picker. Both are stored in app-private preferences; OAuth access/refresh tokens are encrypted with an AES-GCM key held by Android Keystore.
 - No analytics, backend, advertising SDK, or bundled credentials.
 
 ## Target-device choices
 
-- `minSdk 23`; `targetSdk 33`; Java 17 source compatibility; Android Gradle Plugin 8.6.1 / Gradle 8.9.
+- `minSdk 28`; `targetSdk 33`; Java 17 source compatibility; Android Gradle Plugin 8.6.1 / Gradle 8.9.
 - Compiles against Android SDK 35 but is designed to run on Android 9 / API 28.
 - No native libraries or large media files; uses the device's existing Android System WebView and hardware video decoder.
 - Search results are capped to 12 to keep memory and network use modest on 1 GB RAM.
@@ -29,8 +29,8 @@ See [`docs/DEVICE_SPEC.md`](docs/DEVICE_SPEC.md) for the uploaded report summary
 1. Create or select a Google Cloud project and enable **YouTube Data API v3**.
 2. Create an API key. Restrict it to YouTube Data API v3, and use an Android-app restriction with this app's package name (`com.patrickbuhagiar.youtv`) and the SHA-1 fingerprint of your debug or release signing certificate where applicable.
 3. Configure the OAuth audience for personal testing (External audience for a consumer Google account; add the account as a test user). Add only the `youtube.readonly` scope.
-4. Create an OAuth client for **TVs and Limited Input Devices** and copy its client ID. If Google Cloud offers a JSON download for that client, keep it on the device or a connected document provider.
-5. On the TV, open **Settings**, enter the API key and OAuth client ID, or choose **Import OAuth client JSON** to select its JSON file. Youtv reads only the client ID; the API key is still entered separately and any client secret is ignored. Save settings.
+4. Create an OAuth client for **TVs and Limited Input Devices**. If Google Cloud offers a JSON download for that client, download it somewhere the TV's document picker can access.
+5. On the TV, open **Settings**, enter the API key, and choose **Import OAuth client JSON** to select the downloaded file. Youtv imports and saves only the client ID; any client secret is ignored. Save settings to store the API key.
 6. Select **Sign in with Google**; use the Google verification URL and one-time code shown by Youtv on a phone/computer.
 
 Follow the detailed steps and testing-mode caveats in [`docs/OAUTH_PERSONAL.md`](docs/OAUTH_PERSONAL.md). Do not put a client secret into the APK or this repository.
