@@ -74,7 +74,6 @@ public final class MainActivity extends Activity {
 
     private EditText searchField;
     private EditText apiKeyField;
-    private EditText clientIdField;
     private TextView settingsMessage;
     private WebView activeWebView;
     private LinearLayout playerRoot;
@@ -140,14 +139,19 @@ public final class MainActivity extends Activity {
             String importedClientId = clientId;
             String importError = error;
             mainHandler.post(() -> {
-                if (isFinishing() || screen != Screen.SETTINGS || clientIdField == null) return;
+                if (isFinishing() || screen != Screen.SETTINGS) return;
                 if (importError != null) {
                     if (settingsMessage != null) settingsMessage.setText(importError);
                     return;
                 }
-                clientIdField.setText(importedClientId);
+                if (!AppPreferences.saveClientId(MainActivity.this, importedClientId)) {
+                    if (settingsMessage != null) {
+                        settingsMessage.setText("OAuth client ID was read but could not be saved. Please try again.");
+                    }
+                    return;
+                }
                 if (settingsMessage != null) {
-                    settingsMessage.setText("OAuth client ID loaded. Save settings to use it.");
+                    settingsMessage.setText("OAuth client ID imported and saved on this device.");
                 }
             });
         });
@@ -298,7 +302,7 @@ public final class MainActivity extends Activity {
 
         TextView intro = text("Connect your own Google Cloud project", 20, TEXT, true);
         content.addView(intro, margins(-1, -2, 0, 4, 0, 8));
-        TextView help = text("Youtv has no bundled API key or OAuth secret. Add your YouTube Data API v3 key and a Google OAuth client ID for TVs / limited-input devices. For a personal account, set the OAuth audience to External (testing) and add that account as a test user. Follow the project's Personal OAuth setup guide.",
+        TextView help = text("Youtv has no bundled API key or OAuth secret. Enter your YouTube Data API v3 key and import the OAuth client JSON for TVs / limited-input devices. For a personal account, set the OAuth audience to External (testing) and add that account as a test user. Follow the project's Personal OAuth setup guide.",
                 15, MUTED, false);
         help.setLineSpacing(dp(3), 1f);
         content.addView(help, margins(-1, -2, 0, 0, 0, 18));
@@ -307,19 +311,16 @@ public final class MainActivity extends Activity {
         apiKeyField = editField("AIza…", AppPreferences.apiKey(this));
         content.addView(apiKeyField, margins(-1, dp(54), 0, 0, 0, 16));
 
-        content.addView(text("OAuth client ID (TV / limited-input device)", 15, TEXT, true),
+        content.addView(text("OAuth client (TV / limited-input device)", 15, TEXT, true),
                 margins(-1, -2, 0, 0, 0, 7));
-        clientIdField = editField("…apps.googleusercontent.com", AppPreferences.clientId(this));
-        content.addView(clientIdField, margins(-1, dp(54), 0, 0, 0, 8));
-
         content.addView(button("Import OAuth client JSON", SURFACE, this::chooseOAuthClientJson),
-                margins(dp(250), dp(48), 0, 0, 0, 12));
-        TextView importHelp = text("Select a Google Cloud OAuth client JSON file. Youtv reads only the client ID; any client secret is ignored.",
+                margins(dp(250), dp(48), 0, 0, 0, 8));
+        TextView importHelp = text("Select the Google Cloud OAuth client JSON file. Youtv imports only the client ID and ignores any client secret.",
                 14, MUTED, false);
         importHelp.setLineSpacing(dp(2), 1f);
         content.addView(importHelp, margins(-1, -2, 0, 0, 0, 16));
 
-        TextView security = text("Tokens are encrypted with Android Keystore on this device. The API key and client ID stay in app-private storage; never paste a client secret here.",
+        TextView security = text("Tokens are encrypted with Android Keystore on this device. The API key and imported client ID stay in app-private storage; never paste a client secret here.",
                 14, MUTED, false);
         content.addView(security, margins(-1, -2, 0, 0, 0, 16));
 
@@ -360,9 +361,9 @@ public final class MainActivity extends Activity {
     }
 
     private void saveSettings() {
-        if (apiKeyField == null || clientIdField == null) return;
+        if (apiKeyField == null) return;
         boolean saved = AppPreferences.save(this,
-                apiKeyField.getText().toString(), clientIdField.getText().toString());
+                apiKeyField.getText().toString(), AppPreferences.clientId(this));
         if (saved) notice = "";
         if (settingsMessage != null) {
             settingsMessage.setText(saved ? "Settings saved on this device." : "Could not save settings. Please try again.");
@@ -398,10 +399,11 @@ public final class MainActivity extends Activity {
 
     private void startGoogleSignIn() {
         saveSettings();
-        String clientId = clientIdField == null ? "" : clientIdField.getText().toString().trim();
+        String clientId = AppPreferences.clientId(this);
         if (clientId.isEmpty()) {
-            if (settingsMessage != null) settingsMessage.setText("Enter the TV / limited-input OAuth client ID first.");
-            if (clientIdField != null) clientIdField.requestFocus();
+            if (settingsMessage != null) {
+                settingsMessage.setText("Import the TV / limited-input OAuth client JSON first.");
+            }
             return;
         }
 
@@ -481,7 +483,7 @@ public final class MainActivity extends Activity {
         }
         String clientId = AppPreferences.clientId(this);
         if (clientId.isEmpty()) {
-            renderSettings("Add your OAuth client ID in Settings first.");
+            renderSettings("Import your OAuth client JSON in Settings first.");
             return;
         }
         loading = true;

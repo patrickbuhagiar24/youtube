@@ -21,9 +21,9 @@ android {
 
     defaultConfig {
         applicationId = "com.patrickbuhagiar.youtv"
-        minSdk = 23
-        // Keep API 23+ devices, including the Android 9 / API 28 TV box, supported.
-        // The release linter requires targetSdk 33; this does not raise minSdk.
+        minSdk = 28
+        // This project targets the Android 9 / API 28 TV box and newer devices.
+        // The release linter requires targetSdk 33; that does not set the minimum.
         targetSdk = 33
         versionCode = 1
         versionName = "1.0.0"
