@@ -127,6 +127,13 @@ jobs:
                   stream.write(f'EXTENSION_ID={extension_id}\n')
           PY
 
+      - name: Write the extension ID file
+        run: |
+          set -euo pipefail
+          # The ID is derived from the signing key, so it is the same in every release; the Debian
+          # package used to carry this file, and a release ships it directly.
+          printf '%s' "$EXTENSION_ID" > "$RUNNER_TEMP/yousub-id.txt"
+
       - name: Record checksums
         run: |
           cd "$RUNNER_TEMP"
