@@ -62,6 +62,8 @@ test('the build signs the CRX and uploads what a release needs', () => {
   assert.match(build, /manifest\['key'\] = public_key/);
   assert.match(build, /unpacked\.zip/);
   assert.match(build, /sha256sum yousub-\*\.crx yousub-\*-unpacked\.zip yousub-public\.pem/);
+  // The old Debian package carried the ID file; the release ships it directly.
+  assert.match(build, /printf '%s' "\$EXTENSION_ID" > "\$RUNNER_TEMP\/yousub-id\.txt"/);
   assert.match(build, /name: yousub-extension/);
   // No signing key for a package repository is read anywhere.
   assert.doesNotMatch(build + release, /GPG_PRIVATE_KEY|GPG_PASSPHRASE/);
