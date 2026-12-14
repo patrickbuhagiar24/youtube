@@ -11,13 +11,23 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
-/** Reads only the public client ID from a Google OAuth client JSON file. */
+/** Reads the API key and public OAuth client ID from a combined JSON file. */
 final class OAuthClientConfig {
     private static final int MAX_FILE_BYTES = 256 * 1024;
 
     private OAuthClientConfig() { }
 
-    static String readClientId(ContentResolver resolver, Uri uri) throws IOException {
+    static final class Credentials {
+        final String apiKey;
+        final String clientId;
+
+        private Credentials(String apiKey, String clientId) {
+            this.apiKey = apiKey;
+            this.clientId = clientId;
+        }
+    }
+
+    static Credentials readCredentials(ContentResolver resolver, Uri uri) throws IOException {
         if (uri == null) throw new IOException("No file was selected.");
 
         InputStream stream = resolver.openInputStream(uri);
@@ -38,14 +48,20 @@ final class OAuthClientConfig {
             try {
                 root = new JSONObject(jsonText);
             } catch (JSONException exception) {
-                throw new IOException("The selected file is not valid OAuth client JSON.", exception);
+                throw new IOException("The selected file is not valid combined credentials JSON.", exception);
             }
 
             String clientId = findClientId(root);
             if (clientId == null) {
-                throw new IOException("No OAuth client ID was found. Select the JSON downloaded for your Google Cloud OAuth client.");
+                throw new IOException("No OAuth client ID was found. Add a top-level \"client_id\" from your Google Cloud TV OAuth client.");
             }
-            return clientId;
+
+            String apiKey = findApiKey(root);
+            if (apiKey == null) {
+                throw new IOException("No YouTube Data API key was found. Add a top-level \"youtube_api_key\" field to the OAuth client JSON.");
+            }
+
+            return new Credentials(apiKey, clientId);
         } finally {
             java.util.Arrays.fill(contents, (byte) 0);
         }
@@ -59,7 +75,7 @@ final class OAuthClientConfig {
         while ((count = input.read(buffer)) != -1) {
             total += count;
             if (total > MAX_FILE_BYTES) {
-                throw new IOException("OAuth client JSON must be 256 KB or smaller.");
+                throw new IOException("Combined credentials JSON must be 256 KB or smaller.");
             }
             output.write(buffer, 0, count);
         }
@@ -67,30 +83,38 @@ final class OAuthClientConfig {
     }
 
     private static String findClientId(JSONObject root) {
-        String clientId = validClientId(root.optString("client_id", ""));
+        String clientId = validString(root, "client_id");
         if (clientId != null) return clientId;
 
         JSONObject installed = root.optJSONObject("installed");
         if (installed != null) {
-            clientId = validClientId(installed.optString("client_id", ""));
+            clientId = validString(installed, "client_id");
             if (clientId != null) return clientId;
         }
 
         JSONObject web = root.optJSONObject("web");
         if (web != null) {
-            clientId = validClientId(web.optString("client_id", ""));
+            clientId = validString(web, "client_id");
         }
         return clientId;
     }
 
-    private static String validClientId(String value) {
-        if (value == null) return null;
-        String clientId = value.trim();
-        if (clientId.isEmpty() || clientId.length() > 512) return null;
-        for (int i = 0; i < clientId.length(); i++) {
-            char character = clientId.charAt(i);
+    private static String findApiKey(JSONObject root) {
+        String apiKey = validString(root, "youtube_api_key");
+        if (apiKey == null) apiKey = validString(root, "api_key");
+        return apiKey;
+    }
+
+    private static String validString(JSONObject object, String key) {
+        Object value = object.opt(key);
+        if (!(value instanceof String)) return null;
+
+        String text = ((String) value).trim();
+        if (text.isEmpty() || text.length() > 512) return null;
+        for (int i = 0; i < text.length(); i++) {
+            char character = text.charAt(i);
             if (Character.isWhitespace(character) || Character.isISOControl(character)) return null;
         }
-        return clientId;
+        return text;
     }
 }
