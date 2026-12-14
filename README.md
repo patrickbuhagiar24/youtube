@@ -9,10 +9,13 @@ This branch keeps Youtv directly at the repository root. Yousub is maintained in
 ## Features
 
 - YouTube Data API v3 video search (up to 12 results per query).
-- Google OAuth device-code sign-in and a personal account's YouTube subscriptions.
+- Google OAuth device-code sign-in and a personal account's YouTube subscriptions and playlists. Playlists can be browsed, created, and edited; playlist management asks for separate Google consent when first needed.
+- A home feed of recent public uploads from subscribed channels, fetched through the official YouTube Data API; it is not YouTube's personalized recommendation feed. It checks 20 channels at a time, loads further subscription pages on demand, and caches the feed locally for 15 minutes.
+- A device-local **Watch later** list that can save videos from Home or Search without requesting extra Google permissions.
+- Feed and saved-video cards show relative upload dates; the feed also shows when it was last updated.
 - Official YouTube embedded playback in Android WebView; the app does not download or extract video streams.
 - D-pad / keyboard-focusable controls, TV launcher category, and a TV banner; the UI also works on touch screens.
-- The API key is entered in Settings; the OAuth client ID is supplied only by importing a Google Cloud JSON file through Android's document picker. Both are stored in app-private preferences; OAuth access/refresh tokens are encrypted with an AES-GCM key held by Android Keystore.
+- Import one combined Google credentials JSON file containing the YouTube Data API key and OAuth client ID. Both are stored in app-private preferences; OAuth access/refresh tokens are encrypted with an AES-GCM key held by Android Keystore.
 - No analytics, backend, advertising SDK, or bundled credentials.
 
 ## Target-device choices
@@ -27,11 +30,20 @@ See [`docs/DEVICE_SPEC.md`](docs/DEVICE_SPEC.md) for the uploaded report summary
 ## Configure Google Cloud (one time)
 
 1. Create or select a Google Cloud project and enable **YouTube Data API v3**.
-2. Create an API key. Restrict it to YouTube Data API v3, and use an Android-app restriction with this app's package name (`com.patrickbuhagiar.youtv`) and the SHA-1 fingerprint of your debug or release signing certificate where applicable.
-3. Configure the OAuth audience for personal testing (External audience for a consumer Google account; add the account as a test user). Add only the `youtube.readonly` scope.
-4. Create an OAuth client for **TVs and Limited Input Devices**. If Google Cloud offers a JSON download for that client, download it somewhere the TV's document picker can access.
-5. On the TV, open **Settings**, enter the API key, and choose **Import OAuth client JSON** to select the downloaded file. Youtv imports and saves only the client ID; any client secret is ignored. Save settings to store the API key.
-6. Select **Sign in with Google**; use the Google verification URL and one-time code shown by Youtv on a phone/computer.
+2. Create an API key in the same project. Restrict it to **YouTube Data API v3**. For this Youtv version, set Application restrictions to **None**; its HTTP requests do not yet include Android package/certificate identity headers, so an Android-app restriction can reject them.
+3. Configure the OAuth audience for personal testing (External audience for a consumer Google account; add the account as a test user). Add `https://www.googleapis.com/auth/youtube.readonly` for browsing and `https://www.googleapis.com/auth/youtube.force-ssl` for playlist creation and edits. Youtv requests the playlist-management scope only when you first create a playlist, add a video, or remove a playlist item. It does not request watch-history access.
+4. Create an OAuth client for **TVs and Limited Input Devices**. Download its JSON file if Google Cloud offers the download.
+5. Prepare a flat combined credentials JSON with the TV OAuth client ID and API key. If you downloaded Google's OAuth JSON, copy its `client_id` into the top-level field below; a `client_secret` is not needed. You can also create this small file directly:
+
+   ```json
+   {
+     "client_id": "YOUR_TV_CLIENT_ID.apps.googleusercontent.com",
+     "youtube_api_key": "YOUR_API_KEY"
+   }
+   ```
+
+   Keep the file private. Youtv expects the two top-level fields shown above and also accepts `api_key` as an alias for `youtube_api_key`. For compatibility, it can read `client_id` nested under `installed` or `web`; any `client_secret` is ignored.
+6. Copy the combined JSON somewhere the TV's document picker can access. In Youtv **Settings**, choose **Import credentials JSON**. The app saves both values on import; there is no separate API-key field. Then select **Sign in with Google** and enter the one-time code at the verification URL Youtv displays.
 
 Follow the detailed steps and testing-mode caveats in [`docs/OAUTH_PERSONAL.md`](docs/OAUTH_PERSONAL.md). Do not put a client secret into the APK or this repository.
 
@@ -59,8 +71,10 @@ The `Youtv Android` GitHub Actions workflow builds debug and release variants on
 
 ## Controls and troubleshooting
 
-- Use the remote's D-pad to focus a search result; press OK/Enter to play it. Back/Escape returns to results.
-- Search needs a valid API key and the YouTube Data API v3 enabled in that key's Google Cloud project.
+- Use the remote's D-pad to focus a search result; press OK/Enter to play it. Choose **Save** on a card to add it to **Watch later**; the list is stored only on this device. Choose **Add to playlist** to save a video to a playlist in the signed-in YouTube account. The two lists are separate. Back/Escape returns to the previous list.
+- Open **My playlists** to browse the signed-in account's playlists. You can create playlists, add videos, and remove playlist items after granting the additional YouTube playlist-management permission. Newly created playlists are private by default. Youtv does not access watch history.
+- **Load more channels** checks the next page of subscriptions only when requested, which makes additional Data API calls and consumes quota.
+- Search needs a valid API key imported in the combined credentials JSON and YouTube Data API v3 enabled in its Google Cloud project.
 - Subscription access needs a valid TV/limited-input OAuth client ID and a connected Google account. OAuth audience `Testing` has Google's normal test-user and token-expiry limitations; see the OAuth guide.
 - If embedded playback is blank, update Android System WebView / Chrome on the box, check its date/time and network access, and verify YouTube can be reached. WebView/firmware support varies across third-party TV boxes.
 - API quota, video availability, age/region restrictions, and YouTube's player policies are controlled by Google and the content owner.
