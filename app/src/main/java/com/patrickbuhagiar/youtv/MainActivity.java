@@ -217,14 +217,17 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 String previousClientId = AppPreferences.clientId(MainActivity.this);
+                String previousClientSecret = AppPreferences.clientSecret(MainActivity.this);
                 if (!AppPreferences.saveCredentials(MainActivity.this,
-                        importedCredentials.apiKey, importedCredentials.clientId)) {
+                        importedCredentials.apiKey, importedCredentials.clientId,
+                        importedCredentials.clientSecret)) {
                     if (settingsMessage != null) {
                         settingsMessage.setText("Credentials were read but could not be saved. Please try again.");
                     }
                     return;
                 }
-                boolean oauthClientChanged = !previousClientId.equals(importedCredentials.clientId);
+                boolean oauthClientChanged = !previousClientId.equals(importedCredentials.clientId)
+                        || !previousClientSecret.equals(importedCredentials.clientSecret);
                 if (oauthClientChanged) {
                     authCancelled.set(true);
                     TokenStore.clear(MainActivity.this);
@@ -234,7 +237,7 @@ public final class MainActivity extends Activity {
                 clearSubscriptionFeedCache();
                 notice = "";
                 if (oauthClientChanged) {
-                    renderSettings("Credentials imported. The OAuth client changed, so reconnect your Google account.");
+                    renderSettings("Credentials imported. The OAuth credentials changed, so reconnect your Google account.");
                 } else if (settingsMessage != null) {
                     settingsMessage.setText("YouTube API key and OAuth client imported and saved on this device.");
                 }
@@ -1408,12 +1411,12 @@ public final class MainActivity extends Activity {
                 margins(-1, -2, 0, 0, 0, 7));
         content.addView(button("Import credentials JSON", SURFACE, this::chooseCredentialsJson),
                 margins(dp(250), dp(48), 0, 0, 0, 8));
-        TextView importHelp = text("The file needs top-level client_id and youtube_api_key fields. Youtv saves only those values and ignores any client secret.",
+        TextView importHelp = text("The file needs client_id, client_secret, and youtube_api_key. The OAuth ID and secret must come from the same TV / limited-input client.",
                 14, MUTED, false);
         importHelp.setLineSpacing(dp(2), 1f);
         content.addView(importHelp, margins(-1, -2, 0, 0, 0, 16));
 
-        TextView security = text("The API key and OAuth client ID stay in app-private storage. OAuth tokens are encrypted with Android Keystore. Keep the combined JSON file private; any client secret in it is ignored.",
+        TextView security = text("The API key and OAuth client credentials stay in app-private storage. OAuth tokens are encrypted with Android Keystore. Keep the combined JSON file private and never commit it.",
                 14, MUTED, false);
         content.addView(security, margins(-1, -2, 0, 0, 0, 16));
 
@@ -1484,11 +1487,12 @@ public final class MainActivity extends Activity {
 
     private void startGoogleSignIn(boolean playlistManagement, Runnable afterAuthorization) {
         String clientId = AppPreferences.clientId(this);
-        if (clientId.isEmpty()) {
+        String clientSecret = AppPreferences.clientSecret(this);
+        if (clientId.isEmpty() || clientSecret.isEmpty()) {
             if (settingsMessage != null) {
-                settingsMessage.setText("Import the combined API key and OAuth JSON first.");
+                settingsMessage.setText("Import the combined credentials JSON, including client_secret, first.");
             } else {
-                renderSettings("Import the combined API key and OAuth JSON first.");
+                renderSettings("Import the combined credentials JSON, including client_secret, first.");
             }
             return;
         }
@@ -1508,7 +1512,8 @@ public final class MainActivity extends Activity {
                 mainHandler.post(() -> {
                     if (!authCancelled.get()) renderAuthorization(code);
                 });
-                GoogleOAuth.Token token = GoogleOAuth.waitForToken(clientId, code, authCancelled);
+                GoogleOAuth.Token token = GoogleOAuth.waitForToken(
+                        clientId, clientSecret, code, authCancelled);
                 TokenStore.save(this, token);
                 mainHandler.post(() -> {
                     if (authCancelled.get()) return;

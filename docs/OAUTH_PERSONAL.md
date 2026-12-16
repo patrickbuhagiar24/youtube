@@ -11,23 +11,24 @@ Youtv uses Google's OAuth 2.0 **device authorization flow**. The TV displays a s
    - `https://www.googleapis.com/auth/youtube.force-ssl` — used only when creating a playlist, adding a video, or removing a playlist item. Youtv asks for this additional permission separately at the point of use.
 
    The YouTube Data API does not provide a playlist-write-only scope; Google describes the second scope as access to manage YouTube videos and playlists. Youtv calls only the playlist endpoints for its playlist feature and does not request or read watch history.
-4. **Create the device OAuth client.** Under OAuth clients, select the client type named **TVs and Limited Input Devices** (sometimes displayed as TV / limited-input device). This app sends the client ID to Google's device-code and token endpoints. It does not use an embedded password form, redirect URI, or client secret. Download its JSON file if Google Cloud offers that option.
+4. **Create the device OAuth client.** Under OAuth clients, select the client type named **TVs and Limited Input Devices** (sometimes displayed as TV / limited-input device). Download its JSON file if Google Cloud offers that option. Youtv uses the client ID to request a device code and sends the matching client secret when exchanging the approved code and refreshing tokens. It does not use an embedded password form or redirect URI.
 5. **Create an API key** in the same project. Restrict it to **YouTube Data API v3**. For this Youtv version, set Application restrictions to **None**: its HTTP requests do not yet include Android package/certificate identity headers, so an Android-app restriction can reject them.
-6. Prepare a flat combined credentials JSON with the TV OAuth client ID and API key. If you downloaded Google's OAuth JSON, copy its `client_id` into the top-level field below; a `client_secret` is not needed. You can also create this small file directly:
+6. Prepare a combined credentials JSON with the TV OAuth client ID, its matching client secret, and the API key. If you downloaded Google's OAuth JSON, copy `client_id` and `client_secret` into the top-level fields below:
 
    ```json
    {
      "client_id": "YOUR_TV_CLIENT_ID.apps.googleusercontent.com",
+     "client_secret": "YOUR_TV_CLIENT_SECRET",
      "youtube_api_key": "YOUR_API_KEY"
    }
    ```
 
-   Keep the file private. Youtv Settings → **Import credentials JSON** reads both top-level values and saves them. There is no separate API-key field. Youtv also accepts `api_key` as an alias for `youtube_api_key`; for compatibility, it can read `client_id` nested under `installed` or `web`. Any `client_secret` is ignored.
-7. Choose **Sign in with Google**, then visit the Google verification URL shown by Youtv on another device and enter the displayed code. This first sign-in requests read-only access. The first time you create or edit an account playlist, Youtv starts a separate device authorization for `youtube.force-ssl`; approve that request to enable playlist management.
+   Keep this file private. Youtv Settings → **Import credentials JSON** reads these values and saves them in app-private storage. There is no separate API-key field. Youtv also accepts `api_key` as an alias for `youtube_api_key`; for compatibility, it can read `client_id` and `client_secret` nested under `installed` or `web`.
+7. Choose **Sign in with Google**, then visit the Google verification URL shown by Youtv on another device and enter the displayed code. Youtv keeps polling until Google approves the code or the expiry time returned by Google is reached. This first sign-in requests read-only access. The first time you create or edit an account playlist, Youtv starts a separate device authorization for `youtube.force-ssl`; approve that request to enable playlist management.
 
-Youtv reads `youtube_api_key` (or `api_key`) from the root of the combined JSON, and reads `client_id` from the root or standard `installed` / `web` object. It does not import a user token or save a client secret. The file is read through Android's Storage Access Framework, so Youtv does not request broad storage permissions.
+Youtv reads `youtube_api_key` (or `api_key`) from the root of the combined JSON, and reads the OAuth `client_id` and `client_secret` from the root or standard `installed` / `web` object. It does not import a user token. The file is read through Android's Storage Access Framework, so Youtv does not request broad storage permissions.
 
-Never commit the API key or combined credentials file, a client secret, a signing key, or a user token. The OAuth client ID is an app identifier, not a secret, but treat the combined file as private because it contains the API key. Do not share the one-time device code with anyone other than the account owner.
+Never commit the API key or combined credentials file, a client secret, a signing key, or a user token. The OAuth client ID is an app identifier; the client secret for a native TV app cannot be kept confidential once distributed, but include it only in your own local credentials file and do not publish that file. Do not share the one-time device code with anyone other than the account owner.
 
 Youtv uses Google's standard OAuth device flow. The device-code request returns both the code and its verification URL, and Youtv must display that URL for the code to be valid. SmartTube uses a separate YouTube sign-in service, so `https://yt.be/activate` is not assumed to accept a Google device-flow code.
 

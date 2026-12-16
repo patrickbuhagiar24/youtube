@@ -11,7 +11,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
-/** Reads the API key and public OAuth client ID from a combined JSON file. */
+/** Reads the API key and OAuth client credentials from a combined JSON file. */
 final class OAuthClientConfig {
     private static final int MAX_FILE_BYTES = 256 * 1024;
 
@@ -20,10 +20,12 @@ final class OAuthClientConfig {
     static final class Credentials {
         final String apiKey;
         final String clientId;
+        final String clientSecret;
 
-        private Credentials(String apiKey, String clientId) {
+        private Credentials(String apiKey, String clientId, String clientSecret) {
             this.apiKey = apiKey;
             this.clientId = clientId;
+            this.clientSecret = clientSecret;
         }
     }
 
@@ -56,12 +58,17 @@ final class OAuthClientConfig {
                 throw new IOException("No OAuth client ID was found. Add a top-level \"client_id\" from your Google Cloud TV OAuth client.");
             }
 
+            String clientSecret = findClientSecret(root);
+            if (clientSecret == null) {
+                throw new IOException("No OAuth client secret was found. Include \"client_secret\" from the same TV OAuth client as the client ID.");
+            }
+
             String apiKey = findApiKey(root);
             if (apiKey == null) {
                 throw new IOException("No YouTube Data API key was found. Add a top-level \"youtube_api_key\" field to the OAuth client JSON.");
             }
 
-            return new Credentials(apiKey, clientId);
+            return new Credentials(apiKey, clientId, clientSecret);
         } finally {
             java.util.Arrays.fill(contents, (byte) 0);
         }
@@ -97,6 +104,23 @@ final class OAuthClientConfig {
             clientId = validString(web, "client_id");
         }
         return clientId;
+    }
+
+    private static String findClientSecret(JSONObject root) {
+        String clientSecret = validString(root, "client_secret");
+        if (clientSecret != null) return clientSecret;
+
+        JSONObject installed = root.optJSONObject("installed");
+        if (installed != null) {
+            clientSecret = validString(installed, "client_secret");
+            if (clientSecret != null) return clientSecret;
+        }
+
+        JSONObject web = root.optJSONObject("web");
+        if (web != null) {
+            clientSecret = validString(web, "client_secret");
+        }
+        return clientSecret;
     }
 
     private static String findApiKey(JSONObject root) {

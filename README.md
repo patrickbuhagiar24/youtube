@@ -15,7 +15,7 @@ This branch keeps Youtv directly at the repository root. Yousub is maintained in
 - Feed and saved-video cards show relative upload dates; the feed also shows when it was last updated.
 - Official YouTube embedded playback in Android WebView; the app does not download or extract video streams.
 - D-pad / keyboard-focusable controls, TV launcher category, and a TV banner; the UI also works on touch screens.
-- Import one combined Google credentials JSON file containing the YouTube Data API key and OAuth client ID. Both are stored in app-private preferences; OAuth access/refresh tokens are encrypted with an AES-GCM key held by Android Keystore.
+- Import one combined Google credentials JSON file containing the YouTube Data API key plus the matching OAuth client ID and client secret. These values are stored in app-private preferences; OAuth access/refresh tokens are encrypted with an AES-GCM key held by Android Keystore.
 - No analytics, backend, advertising SDK, or bundled credentials.
 
 ## Target-device choices
@@ -33,17 +33,18 @@ See [`docs/DEVICE_SPEC.md`](docs/DEVICE_SPEC.md) for the uploaded report summary
 2. Create an API key in the same project. Restrict it to **YouTube Data API v3**. For this Youtv version, set Application restrictions to **None**; its HTTP requests do not yet include Android package/certificate identity headers, so an Android-app restriction can reject them.
 3. Configure the OAuth audience for personal testing (External audience for a consumer Google account; add the account as a test user). Add `https://www.googleapis.com/auth/youtube.readonly` for browsing and `https://www.googleapis.com/auth/youtube.force-ssl` for playlist creation and edits. Youtv requests the playlist-management scope only when you first create a playlist, add a video, or remove a playlist item. It does not request watch-history access.
 4. Create an OAuth client for **TVs and Limited Input Devices**. Download its JSON file if Google Cloud offers the download.
-5. Prepare a flat combined credentials JSON with the TV OAuth client ID and API key. If you downloaded Google's OAuth JSON, copy its `client_id` into the top-level field below; a `client_secret` is not needed. You can also create this small file directly:
+5. Prepare a flat combined credentials JSON with the TV OAuth client ID, its matching client secret, and the API key. If you downloaded Google's OAuth JSON, copy its `client_id` and `client_secret` into the top-level fields below:
 
    ```json
    {
      "client_id": "YOUR_TV_CLIENT_ID.apps.googleusercontent.com",
+     "client_secret": "YOUR_TV_CLIENT_SECRET",
      "youtube_api_key": "YOUR_API_KEY"
    }
    ```
 
-   Keep the file private. Youtv expects the two top-level fields shown above and also accepts `api_key` as an alias for `youtube_api_key`. For compatibility, it can read `client_id` nested under `installed` or `web`; any `client_secret` is ignored.
-6. Copy the combined JSON somewhere the TV's document picker can access. In Youtv **Settings**, choose **Import credentials JSON**. The app saves both values on import; there is no separate API-key field. Then select **Sign in with Google** and enter the one-time code at the verification URL Youtv displays.
+   Keep the file private. Youtv also accepts `api_key` as an alias for `youtube_api_key`, and can read `client_id` and `client_secret` nested under `installed` or `web`. The client ID and secret must belong to the same TV / limited-input OAuth client.
+6. Copy the combined JSON somewhere the TV's document picker can access. In Youtv **Settings**, choose **Import credentials JSON**. The app saves the values on import; there is no separate API-key field. Then select **Sign in with Google** and enter the one-time code at the verification URL Youtv displays.
 
 Follow the detailed steps and testing-mode caveats in [`docs/OAUTH_PERSONAL.md`](docs/OAUTH_PERSONAL.md). Do not put a client secret into the APK or this repository.
 
