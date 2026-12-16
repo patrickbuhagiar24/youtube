@@ -50,8 +50,9 @@ final class GoogleOAuth {
                 response.optInt("expires_in", 900), Math.max(5, response.optInt("interval", 5)));
     }
 
-    static Token waitForToken(String clientId, DeviceCode deviceCode, AtomicBoolean cancelled)
-            throws Exception {
+    static Token waitForToken(String clientId, String clientSecret, DeviceCode deviceCode,
+                              AtomicBoolean cancelled) throws Exception {
+        String checkedClientSecret = requireClientSecret(clientSecret);
         long expiresAt = System.currentTimeMillis() + deviceCode.expiresInSeconds * 1000L;
         int intervalSeconds = deviceCode.intervalSeconds;
         while (System.currentTimeMillis() < expiresAt) {
@@ -65,6 +66,7 @@ final class GoogleOAuth {
 
             Map<String, String> values = new LinkedHashMap<>();
             values.put("client_id", clientId);
+            values.put("client_secret", checkedClientSecret);
             values.put("device_code", deviceCode.deviceCode);
             values.put("grant_type", "urn:ietf:params:oauth:grant-type:device_code");
             try {
@@ -92,9 +94,11 @@ final class GoogleOAuth {
         throw new IOException("The sign-in code expired. Please try again.");
     }
 
-    static Token refresh(String clientId, String refreshToken) throws IOException, JSONException {
+    static Token refresh(String clientId, String clientSecret, String refreshToken)
+            throws IOException, JSONException {
         Map<String, String> values = new LinkedHashMap<>();
         values.put("client_id", clientId);
+        values.put("client_secret", requireClientSecret(clientSecret));
         values.put("refresh_token", refreshToken);
         values.put("grant_type", "refresh_token");
         JSONObject response = postForm(TOKEN_URL, values);
@@ -114,9 +118,17 @@ final class GoogleOAuth {
         if (token.refreshToken.isEmpty()) {
             throw new IOException("Your Google sign-in expired. Please connect the account again.");
         }
-        token = refresh(clientId, token.refreshToken);
+        token = refresh(clientId, AppPreferences.clientSecret(context), token.refreshToken);
         TokenStore.save(context, token);
         return token.accessToken;
+    }
+
+    private static String requireClientSecret(String clientSecret) throws IOException {
+        String value = clientSecret == null ? "" : clientSecret.trim();
+        if (value.isEmpty()) {
+            throw new IOException("Re-import the Google OAuth credentials JSON including client_secret.");
+        }
+        return value;
     }
 
     private static JSONObject postForm(String address, Map<String, String> values)

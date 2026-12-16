@@ -8,6 +8,7 @@ final class AppPreferences {
     private static final String FILE = "youtv_settings";
     private static final String API_KEY = "youtube_api_key";
     private static final String CLIENT_ID = "google_oauth_client_id";
+    private static final String CLIENT_SECRET = "google_oauth_client_secret";
     private static final String PLAYLIST_SCOPE_GRANTED = "youtube_playlist_scope_granted";
     private static final String PLAYLIST_SCOPE_CLIENT_ID = "youtube_playlist_scope_client_id";
 
@@ -25,10 +26,16 @@ final class AppPreferences {
         return prefs(context).getString(CLIENT_ID, "").trim();
     }
 
-    static boolean saveCredentials(Context context, String apiKey, String clientId) {
+    static String clientSecret(Context context) {
+        return prefs(context).getString(CLIENT_SECRET, "").trim();
+    }
+
+    static boolean saveCredentials(Context context, String apiKey, String clientId,
+                                   String clientSecret) {
         return prefs(context).edit()
                 .putString(API_KEY, apiKey == null ? "" : apiKey.trim())
                 .putString(CLIENT_ID, clientId == null ? "" : clientId.trim())
+                .putString(CLIENT_SECRET, clientSecret == null ? "" : clientSecret.trim())
                 .commit();
     }
 
