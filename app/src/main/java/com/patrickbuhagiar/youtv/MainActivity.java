@@ -26,6 +26,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -70,6 +71,16 @@ public final class MainActivity extends Activity {
         VIDEOS, CHANNELS, PLAYLISTS
     }
 
+    private static final class BrowsePage {
+        final LinearLayout root;
+        final LinearLayout body;
+
+        BrowsePage(LinearLayout root, LinearLayout body) {
+            this.root = root;
+            this.body = body;
+        }
+    }
+
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService ioExecutor = Executors.newFixedThreadPool(3);
     private final AtomicBoolean authCancelled = new AtomicBoolean(false);
@@ -90,6 +101,7 @@ public final class MainActivity extends Activity {
     private boolean authorizationUsesWriteScope;
     private String notice = "";
     private String lastQuery = "";
+    private boolean browsingSearch;
     private SearchMode searchMode = SearchMode.VIDEOS;
     private boolean loading;
     private boolean showingSubscriptions;
@@ -168,7 +180,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (activeWebView != null) activeWebView.onResume();
-        if (screen == Screen.HOME && lastQuery.isEmpty() && !showingSubscriptions
+        if (screen == Screen.HOME && lastQuery.isEmpty() && !showingSubscriptions && !browsingSearch
                 && !subscriptionFeedLoading && !subscriptionFeedLoadingMore
                 && subscriptionFeedLoaded && subscriptionFeedError.isEmpty()
                 && subscriptionFeedLastUpdatedMs > 0L
@@ -298,192 +310,131 @@ public final class MainActivity extends Activity {
 
     private void renderHome() {
         screen = Screen.HOME;
-        if (lastQuery.isEmpty() && !showingSubscriptions) ensureLatestSubscriptionFeedLoaded();
-        LinearLayout root = pageRoot();
+        if (lastQuery.isEmpty() && !showingSubscriptions && !browsingSearch) {
+            ensureLatestSubscriptionFeedLoaded();
+        }
+        String activeSection = showingSubscriptions ? "subscriptions"
+                : (browsingSearch || !lastQuery.isEmpty() ? "search" : "home");
+        BrowsePage page = browsePage(activeSection);
+        LinearLayout root = page.root;
+        LinearLayout body = page.body;
 
+        String heading = showingSubscriptions ? "Subscriptions"
+                : (activeSection.equals("search") ? "Search YouTube" : "Home");
+        String subtitle = showingSubscriptions ? "Channels you follow on YouTube"
+                : (activeSection.equals("search")
+                        ? "Find videos, channels and playlists"
+                        : "Fresh videos, ready for the big screen");
         LinearLayout header = horizontal();
         header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView playMark = text("▶", 17, TEXT, true);
-        playMark.setGravity(Gravity.CENTER);
-        playMark.setBackground(rounded(RED, 14, 0, Color.TRANSPARENT));
-        header.addView(playMark, margins(dp(44), dp(44), 0, 0, 12, 0));
-        LinearLayout brandCopy = vertical();
-        brandCopy.addView(text("YOUTV", 24, TEXT, true));
-        TextView brandCaption = text("YOUR VIDEO LOUNGE", 9, MUTED, true);
-        brandCaption.setLetterSpacing(0.16f);
-        brandCopy.addView(brandCaption);
-        header.addView(brandCopy, new LinearLayout.LayoutParams(0, -2, 1f));
-        if (!lastQuery.isEmpty() || showingSubscriptions) {
-            header.addView(taggedButton("Home", SURFACE_ALT, "home-nav", this::showHomeFeed),
-                    margins(dp(88), dp(44), 8, 0, 0, 0));
-        }
-        header.addView(taggedButton("Watch later", SURFACE_ALT, "watch-later-nav", this::renderWatchLater),
-                margins(dp(122), dp(44), 8, 0, 0, 0));
-        if (TokenStore.hasToken(this)) {
-            header.addView(taggedButton("Playlists", SURFACE_ALT, "account-playlists-nav",
-                    this::openAccountPlaylists), margins(dp(104), dp(44), 8, 0, 0, 0));
-        }
-        header.addView(taggedButton("Settings", SURFACE_ALT, "settings-nav", this::renderSettings),
-                new LinearLayout.LayoutParams(dp(96), dp(44)));
-        root.addView(header, margins(-1, dp(50), 0, 0, 0, 18));
-
-        TextView tagline = text("DISCOVER", 12, RED, true);
-        tagline.setLetterSpacing(0.18f);
-        root.addView(tagline, margins(-1, -2, 0, 2, 0, 4));
-        root.addView(text("Find something worth watching.", 28, TEXT, true),
-                margins(-1, -2, 0, 0, 0, 4));
-        root.addView(text("Search videos, creators and playlists in one place.",
-                14, MUTED, false), margins(-1, -2, 0, 0, 0, 14));
+        LinearLayout headerCopy = vertical();
+        TextView sectionLabel = text(showingSubscriptions ? "YOUR CHANNELS"
+                : (activeSection.equals("search") ? "DISCOVER" : "YOUTV · HOME"), 10, RED, true);
+        sectionLabel.setLetterSpacing(0.16f);
+        headerCopy.addView(sectionLabel);
+        headerCopy.addView(text(heading, 25, TEXT, true));
+        headerCopy.addView(text(subtitle, 13, MUTED, false));
+        header.addView(headerCopy, new LinearLayout.LayoutParams(0, -2, 1f));
+        String accountLabel = TokenStore.hasToken(this) ? "Google connected  ✓" : "Connect Google";
+        header.addView(taggedButton(accountLabel, SURFACE_ALT, "home-account",
+                        this::renderSettings),
+                new LinearLayout.LayoutParams(TokenStore.hasToken(this) ? dp(180) : dp(152), dp(44)));
+        body.addView(header, margins(-1, -2, 0, 0, 0, 14));
 
         ScrollView scroll = new ScrollView(this);
         homeScrollView = scroll;
         scroll.setFillViewport(false);
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
         LinearLayout content = vertical();
+        content.setClipChildren(false);
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        TextView searchLabel = text("SEARCH YOUTUBE", 12, MUTED, true);
-        searchLabel.setLetterSpacing(0.12f);
-        content.addView(searchLabel, margins(-1, -2, 0, 0, 0, 8));
-
-        LinearLayout searchRow = horizontal();
-        searchRow.setGravity(Gravity.CENTER_VERTICAL);
-        searchField = new EditText(this);
-        searchField.setSingleLine(true);
-        searchField.setTag("home-search-field");
-        searchField.setTextSize(17);
-        searchField.setTextColor(TEXT);
-        searchField.setHintTextColor(MUTED);
-        searchField.setHint("Try a video, channel or playlist name");
-        searchField.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        searchField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        searchField.setPadding(dp(16), dp(10), dp(16), dp(10));
-        searchField.setBackground(rounded(SURFACE_ALT, 15, dp(1), OUTLINE));
-        searchField.setText(restoreHomeViewStateOnNextRender && pendingHomeSearchText != null
-                ? pendingHomeSearchText : lastQuery);
-        searchField.setOnEditorActionListener((view, actionId, event) -> {
-            boolean enter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
-                    && event.getAction() == KeyEvent.ACTION_DOWN;
-            if (actionId == EditorInfo.IME_ACTION_SEARCH || enter) {
-                performSearch(searchField.getText().toString());
-                return true;
-            }
-            return false;
-        });
-        searchRow.addView(searchField, new LinearLayout.LayoutParams(0, dp(56), 1f));
-        searchRow.addView(taggedButton("Search  →", RED, "home-search-submit",
-                () -> performSearch(searchField.getText().toString())),
-                margins(dp(136), dp(56), 10, 0, 0, 0));
-        content.addView(searchRow, margins(-1, -2, 0, 0, 0, 10));
-
-        LinearLayout searchModes = horizontal();
-        searchModes.setGravity(Gravity.CENTER_VERTICAL);
-        searchModes.addView(text("SEARCH IN", 10, MUTED, true),
-                margins(dp(78), dp(38), 0, 0, 8, 0));
-        searchModes.addView(searchModeChip("Videos", SearchMode.VIDEOS, "search-mode-videos"),
-                margins(dp(92), dp(38), 0, 0, 8, 0));
-        searchModes.addView(searchModeChip("Channels", SearchMode.CHANNELS, "search-mode-channels"),
-                margins(dp(104), dp(38), 0, 0, 8, 0));
-        searchModes.addView(searchModeChip("Playlists", SearchMode.PLAYLISTS, "search-mode-playlists"),
-                new LinearLayout.LayoutParams(dp(100), dp(38)));
-        content.addView(searchModes, margins(-1, -2, 0, 0, 0, 16));
-
-        LinearLayout quickActions = horizontal();
-        if (TokenStore.hasToken(this)) {
-            quickActions.addView(taggedButton("Subscriptions", SURFACE_ALT,
-                    "home-subscriptions", this::loadSubscriptions),
-                    new LinearLayout.LayoutParams(dp(148), dp(42)));
-            quickActions.addView(taggedButton("My playlists", SURFACE_ALT,
-                    "home-playlists", this::openAccountPlaylists),
-                    margins(dp(128), dp(42), 8, 0, 0, 0));
-            quickActions.addView(taggedButton("Google connected  ✓", SURFACE_ALT,
-                    "home-account", this::renderSettings), margins(dp(176), dp(42), 8, 0, 0, 0));
-        } else {
-            quickActions.addView(taggedButton("Connect Google", RED,
-                    "home-connect-account", this::renderSettings),
-                    new LinearLayout.LayoutParams(dp(148), dp(42)));
-            quickActions.addView(taggedButton("Subscriptions", SURFACE_ALT,
-                    "home-subscriptions",
-                    () -> renderSettings("Connect your Google account to view and manage subscriptions.")),
-                    margins(dp(148), dp(42), 8, 0, 0, 0));
+        if (browsingSearch || !lastQuery.isEmpty()) {
+            addSearchControls(content);
         }
-        content.addView(quickActions, margins(-1, -2, 0, 0, 0, 22));
+        if (!notice.isEmpty()) addNoticeCard(content, notice);
 
-        if (lastQuery.isEmpty() && !showingSubscriptions) {
+        if (showingSubscriptions) {
+            LinearLayout sectionHeader = horizontal();
+            sectionHeader.setGravity(Gravity.CENTER_VERTICAL);
+            sectionHeader.addView(text("Channels you follow", 21, TEXT, true),
+                    new LinearLayout.LayoutParams(0, dp(44), 1f));
+            sectionHeader.addView(taggedButton(loading ? "Refreshing…" : "Refresh",
+                            SURFACE_ALT, "subscriptions-refresh", this::loadSubscriptions),
+                    new LinearLayout.LayoutParams(dp(118), dp(40)));
+            content.addView(sectionHeader, margins(-1, -2, 0, 2, 0, 10));
+            if (loading) {
+                content.addView(text("Loading your channels…", 14, MUTED, false),
+                        margins(-1, -2, 0, 0, 0, 12));
+            }
+            if (channels.isEmpty() && !loading && notice.isEmpty()) {
+                content.addView(emptyState("No subscriptions yet",
+                        "Search for a channel and follow it to see new uploads here."),
+                        margins(-1, -2, 0, 0, 0, 14));
+            }
+            for (YouTubeApi.Channel channel : channels) addChannelCard(content, channel);
+            if (!subscriptionListLoadingMore && !subscriptionListNextPageToken.isEmpty()) {
+                content.addView(taggedButton("Load more channels", SURFACE_ALT,
+                                "subscriptions-load-more", this::loadMoreSubscriptions),
+                        margins(dp(190), dp(44), 0, 8, 0, 12));
+            }
+            if (subscriptionListLoadingMore) {
+                content.addView(text("Loading more channels…", 13, MUTED, false),
+                        margins(-1, -2, 0, 4, 0, 10));
+            }
+        } else if (browsingSearch || !lastQuery.isEmpty()) {
+            if (loading) {
+                content.addView(text("Searching YouTube…", 15, MUTED, false),
+                        margins(-1, -2, 0, 2, 0, 12));
+            } else if (lastQuery.isEmpty()) {
+                content.addView(emptyState("Search YouTube",
+                        "Type a title, creator or playlist name to get started."),
+                        margins(-1, -2, 0, 0, 0, 14));
+            } else if (searchMode == SearchMode.VIDEOS) {
+                if (videos.isEmpty()) {
+                    content.addView(emptyState("No videos found", "Try another search phrase."),
+                            margins(-1, -2, 0, 0, 0, 14));
+                } else {
+                    addVideoShelf(content, "Video results", videos);
+                }
+            } else if (searchMode == SearchMode.CHANNELS) {
+                content.addView(text("Channel results", 21, TEXT, true),
+                        margins(-1, -2, 0, 2, 0, 10));
+                if (searchChannels.isEmpty()) {
+                    content.addView(emptyState("No channels found", "Try a channel name or handle."),
+                            margins(-1, -2, 0, 0, 0, 14));
+                } else {
+                    for (YouTubeApi.Channel channel : searchChannels) addChannelCard(content, channel);
+                }
+            } else {
+                content.addView(text("Playlist results", 21, TEXT, true),
+                        margins(-1, -2, 0, 2, 0, 10));
+                if (searchPlaylists.isEmpty()) {
+                    content.addView(emptyState("No playlists found", "Try another search phrase."),
+                            margins(-1, -2, 0, 0, 0, 14));
+                } else {
+                    for (YouTubeApi.Playlist playlist : searchPlaylists) {
+                        addPlaylistRow(content, playlist, false);
+                    }
+                }
+            }
+        } else {
+            addHomeHero(content);
             addLatestSubscriptionSection(content);
         }
 
-        if (!notice.isEmpty()) {
-            TextView noticeView = text(notice, 14, GOLD, false);
-            noticeView.setPadding(dp(16), dp(14), dp(16), dp(14));
-            noticeView.setBackground(rounded(Color.rgb(48, 40, 27), 14, dp(1),
-                    Color.rgb(92, 72, 44)));
-            content.addView(noticeView, margins(-1, -2, 0, 0, 0, 18));
-        }
-
-        if (showingSubscriptions || !lastQuery.isEmpty() || latestSubscriptionVideos.isEmpty()) {
-            String sectionTitle = showingSubscriptions ? "Your subscriptions"
-                    : (lastQuery.isEmpty() ? "Fresh from your channels"
-                    : (searchMode == SearchMode.VIDEOS ? "Video results"
-                    : searchMode == SearchMode.CHANNELS ? "Channel results" : "Playlist results"));
-            TextView section = text(sectionTitle, 21, TEXT, true);
-            content.addView(section, margins(-1, -2, 0, 2, 0, 10));
-        }
-
-        if (loading) {
-            content.addView(text("Searching YouTube…", 16, MUTED, false),
-                    margins(-1, -2, 0, 8, 0, 10));
-        } else if (showingSubscriptions) {
-            if (channels.isEmpty()) {
-                content.addView(emptyState("No subscriptions yet",
-                        "Search for a channel and follow it to see new uploads here."),
-                        margins(-1, -2, 0, 4, 0, 12));
-            } else {
-                for (YouTubeApi.Channel channel : channels) addChannelCard(content, channel);
-                if (!subscriptionListLoadingMore && !subscriptionListNextPageToken.isEmpty()) {
-                    content.addView(taggedButton("Load more channels", SURFACE_ALT,
-                                    "subscriptions-load-more", this::loadMoreSubscriptions),
-                            margins(dp(190), dp(44), 0, 8, 0, 12));
-                }
-                if (subscriptionListLoadingMore) {
-                    content.addView(text("Loading more channels…", 13, MUTED, false),
-                            margins(-1, -2, 0, 4, 0, 10));
-                }
-            }
-        } else if (lastQuery.isEmpty()) {
-            if (latestSubscriptionVideos.isEmpty()) {
-                String prompt = TokenStore.hasToken(this)
-                        ? (subscriptionFeedLoaded
-                                ? "Search above to explore videos, channels and playlists."
-                                : "Search above or browse recent uploads from your subscriptions.")
-                        : "Search YouTube, or connect a Google account to follow channels and browse playlists.";
-                content.addView(emptyState("Ready when you are", prompt),
-                        margins(-1, -2, 0, 4, 0, 12));
-            }
-        } else if (searchMode == SearchMode.VIDEOS) {
-            if (videos.isEmpty()) {
-                content.addView(emptyState("No videos found", "Try another search phrase."),
-                        margins(-1, -2, 0, 4, 0, 12));
-            } else {
-                for (YouTubeApi.Video video : videos) addVideoCard(content, video);
-            }
-        } else if (searchMode == SearchMode.CHANNELS) {
-            if (searchChannels.isEmpty()) {
-                content.addView(emptyState("No channels found", "Try a channel name or handle."),
-                        margins(-1, -2, 0, 4, 0, 12));
-            } else {
-                for (YouTubeApi.Channel channel : searchChannels) addChannelCard(content, channel);
-            }
-        } else if (searchPlaylists.isEmpty()) {
-            content.addView(emptyState("No playlists found", "Try another search phrase."),
-                    margins(-1, -2, 0, 4, 0, 12));
-        } else {
-            for (YouTubeApi.Playlist playlist : searchPlaylists) addPlaylistRow(content, playlist, false);
-        }
-
         setContentView(root);
+        if (activeSection.equals("search")) {
+            setBrowseRightTarget(root, activeSection, "home-search-field", "home-account");
+        } else if (activeSection.equals("subscriptions")) {
+            String firstChannelTag = channels.isEmpty() ? "subscriptions-refresh"
+                    : "channel-card:" + channels.get(0).id;
+            setBrowseRightTarget(root, activeSection, firstChannelTag, "subscriptions-refresh");
+        } else {
+            setBrowseRightTarget(root, activeSection, "home-featured-hero", "home-account");
+        }
         if (restoreHomeViewStateOnNextRender) {
             String focusTag = pendingHomeFocusTag;
             int scrollY = pendingHomeScrollY;
@@ -502,18 +453,516 @@ public final class MainActivity extends Activity {
                 if (target == null) target = searchField;
                 if (target != null) target.requestFocus();
             });
+        } else {
+            focusBrowseItem(root, activeSection);
         }
+    }
+
+    private BrowsePage browsePage(String activeSection) {
+        LinearLayout root = pageRoot();
+        root.setOrientation(LinearLayout.HORIZONTAL);
+        boolean compact = getResources().getConfiguration().screenWidthDp < 760;
+        root.setPadding(dp(compact ? 12 : 22), dp(compact ? 12 : 18),
+                dp(compact ? 12 : 22), dp(compact ? 12 : 18));
+        root.setClipChildren(false);
+
+        LinearLayout rail = navigationRail(activeSection, compact);
+        root.addView(rail, new LinearLayout.LayoutParams(dp(compact ? 64 : 198), -1));
+        LinearLayout body = vertical();
+        body.setClipChildren(false);
+        LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(0, -1, 1f);
+        bodyParams.setMargins(dp(compact ? 14 : 24), 0, 0, 0);
+        root.addView(body, bodyParams);
+        return new BrowsePage(root, body);
+    }
+
+    private LinearLayout navigationRail(String activeSection, boolean compact) {
+        LinearLayout rail = vertical();
+        rail.setPadding(dp(compact ? 5 : 11), dp(compact ? 9 : 14),
+                dp(compact ? 5 : 11), dp(compact ? 8 : 12));
+        rail.setBackground(rounded(Color.rgb(16, 19, 25), 23, dp(1), OUTLINE));
+        rail.setClipChildren(false);
+
+        LinearLayout brand = horizontal();
+        brand.setGravity(Gravity.CENTER_VERTICAL | (compact ? Gravity.CENTER_HORIZONTAL : Gravity.START));
+        TextView playMark = text("▶", 15, TEXT, true);
+        playMark.setGravity(Gravity.CENTER);
+        playMark.setBackground(rounded(RED, 13, 0, Color.TRANSPARENT));
+        brand.addView(playMark, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        if (!compact) {
+            LinearLayout brandText = vertical();
+            brandText.setPadding(dp(10), 0, 0, 0);
+            brandText.addView(text("YOUTV", 19, TEXT, true));
+            TextView tagline = text("WATCH TOGETHER", 8, MUTED, true);
+            tagline.setLetterSpacing(0.13f);
+            brandText.addView(tagline);
+            brand.addView(brandText, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        rail.addView(brand, margins(-1, dp(44), 0, 0, 0, dp(compact ? 9 : 20)));
+        View divider = new View(this);
+        divider.setBackgroundColor(OUTLINE);
+        rail.addView(divider, margins(-1, dp(1), dp(compact ? 3 : 5), 0,
+                dp(compact ? 3 : 5), dp(compact ? 8 : 16)));
+
+        ScrollView menuScroll = new ScrollView(this);
+        menuScroll.setVerticalScrollBarEnabled(false);
+        menuScroll.setFillViewport(false);
+        LinearLayout menu = vertical();
+        if (!compact) {
+            TextView browseLabel = text("BROWSE", 10, MUTED, true);
+            browseLabel.setLetterSpacing(0.13f);
+            menu.addView(browseLabel, margins(-1, -2, dp(10), 0, 0, 7));
+        }
+        menu.addView(navigationItem("⌂", "Home", "home", activeSection.equals("home"),
+                        compact, this::showHomeFeed),
+                margins(-1, dp(compact ? 52 : 48), 0, 2, 0, 3));
+        menu.addView(navigationItem("⌕", "Search", "search", activeSection.equals("search"),
+                        compact, this::openSearch),
+                margins(-1, dp(compact ? 52 : 48), 0, 2, 0, 3));
+        menu.addView(navigationItem("◉", "Subscriptions", "subscriptions",
+                        activeSection.equals("subscriptions"), compact, this::loadSubscriptions),
+                margins(-1, dp(compact ? 52 : 48), 0, 2, 0, 3));
+        if (!compact) {
+            TextView libraryLabel = text("YOUR LIBRARY", 10, MUTED, true);
+            libraryLabel.setLetterSpacing(0.13f);
+            menu.addView(libraryLabel, margins(-1, -2, dp(10), dp(16), 0, 7));
+        }
+        menu.addView(navigationItem("◷", "Watch later", "watch-later",
+                        activeSection.equals("watch-later"), compact, this::renderWatchLater),
+                margins(-1, dp(compact ? 52 : 48), 0, 2, 0, 3));
+        menu.addView(navigationItem("▤", "Playlists", "playlists",
+                        activeSection.equals("playlists"), compact, this::openAccountPlaylists),
+                margins(-1, dp(compact ? 52 : 48), 0, 2, 0, 3));
+        if (!compact) {
+            TextView accountState = text(TokenStore.hasToken(this)
+                            ? "GOOGLE ACCOUNT CONNECTED" : "CONNECT GOOGLE FOR MORE",
+                    9, MUTED, true);
+            accountState.setLetterSpacing(0.05f);
+            accountState.setMaxLines(2);
+            menu.addView(accountState, margins(-1, -2, dp(9), dp(14), dp(4), 7));
+        }
+        menuScroll.addView(menu, new ScrollView.LayoutParams(-1, -2));
+        rail.addView(menuScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        rail.addView(navigationItem("⚙", "Settings", "settings", activeSection.equals("settings"),
+                        compact, this::renderSettings),
+                new LinearLayout.LayoutParams(-1, dp(compact ? 52 : 48)));
+        return rail;
+    }
+
+    private View navigationItem(String iconGlyph, String label, String key, boolean selected,
+                               boolean compact, Runnable action) {
+        LinearLayout item = horizontal();
+        item.setGravity(compact ? Gravity.CENTER : Gravity.CENTER_VERTICAL);
+        item.setPadding(dp(compact ? 0 : 10), 0, dp(compact ? 0 : 8), 0);
+        item.setFocusable(true);
+        item.setFocusableInTouchMode(true);
+        item.setClickable(true);
+        item.setContentDescription(label);
+        item.setTag("nav-" + key);
+        item.setBackground(rounded(selected ? Color.rgb(45, 31, 35) : Color.TRANSPARENT,
+                14, selected ? dp(1) : 0, selected ? Color.rgb(111, 57, 63) : Color.TRANSPARENT));
+
+        TextView icon = text(iconGlyph, 20, selected ? RED : MUTED, true);
+        icon.setGravity(Gravity.CENTER);
+        item.addView(icon, new LinearLayout.LayoutParams(dp(38), dp(42)));
+        if (!compact) {
+            TextView title = text(label, 14, selected ? TEXT : MUTED, selected);
+            LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -1, 1f);
+            titleParams.setMargins(dp(8), 0, 0, 0);
+            item.addView(title, titleParams);
+        } else {
+            item.setTooltipText(label);
+        }
+        item.setOnFocusChangeListener((view, hasFocus) -> {
+            int fill = selected ? Color.rgb(45, 31, 35)
+                    : (hasFocus ? SURFACE_FOCUS : Color.TRANSPARENT);
+            int stroke = selected || hasFocus ? dp(1) : 0;
+            int border = hasFocus ? Color.WHITE : (selected ? Color.rgb(111, 57, 63) : Color.TRANSPARENT);
+            view.setBackground(rounded(fill, 14, stroke, border));
+            icon.setTextColor(hasFocus || selected ? RED : MUTED);
+            view.animate().scaleX(hasFocus ? 1.025f : 1f)
+                    .scaleY(hasFocus ? 1.025f : 1f).setDuration(110).start();
+        });
+        item.setOnClickListener(view -> {
+            if (action != null) action.run();
+        });
+        return item;
+    }
+
+    private String currentFocusTag() {
+        View focused = getCurrentFocus();
+        Object tag = focused == null ? null : focused.getTag();
+        return tag instanceof String ? (String) tag : null;
+    }
+
+    private void focusBrowseItem(LinearLayout root, String section) {
+        focusBrowseItem(root, section, null);
+    }
+
+    private void focusBrowseItem(LinearLayout root, String section, String preferredTag) {
+        if (root == null || section == null) return;
+        if (preferredTag != null && preferredTag.startsWith("nav-")
+                && !preferredTag.equals("nav-" + section)) {
+            preferredTag = null;
+        }
+        String focusTag = preferredTag;
+        mainHandler.post(() -> {
+            if (!root.isAttachedToWindow()) return;
+            View item = focusTag == null ? null : root.findViewWithTag(focusTag);
+            if (item == null) item = root.findViewWithTag("nav-" + section);
+            if (item != null) item.requestFocus();
+        });
+    }
+
+    private void setBrowseRightTarget(LinearLayout root, String section, String... targetTags) {
+        View navigationItem = root.findViewWithTag("nav-" + section);
+        if (navigationItem == null) return;
+        for (String tag : targetTags) {
+            View target = root.findViewWithTag(tag);
+            if (target == null || !target.isFocusable()) continue;
+            if (target.getId() == View.NO_ID) target.setId(View.generateViewId());
+            navigationItem.setNextFocusRightId(target.getId());
+            return;
+        }
+    }
+
+    private void addSearchControls(LinearLayout content) {
+        TextView label = text("SEARCH YOUTUBE", 10, MUTED, true);
+        label.setLetterSpacing(0.14f);
+        content.addView(label, margins(-1, -2, 0, 0, 0, 7));
+
+        LinearLayout searchRow = horizontal();
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        searchField = new EditText(this);
+        searchField.setSingleLine(true);
+        searchField.setTag("home-search-field");
+        searchField.setTextSize(17);
+        searchField.setTextColor(TEXT);
+        searchField.setHintTextColor(MUTED);
+        searchField.setHint("Video, channel or playlist");
+        searchField.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        searchField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        searchField.setPadding(dp(16), dp(10), dp(16), dp(10));
+        searchField.setBackground(rounded(SURFACE_ALT, 15, dp(1), OUTLINE));
+        searchField.setText(restoreHomeViewStateOnNextRender && pendingHomeSearchText != null
+                ? pendingHomeSearchText : lastQuery);
+        searchField.setOnFocusChangeListener((view, hasFocus) ->
+                view.setBackground(rounded(hasFocus ? SURFACE_FOCUS : SURFACE_ALT, 15,
+                        hasFocus ? dp(2) : dp(1), hasFocus ? RED : OUTLINE)));
+        searchField.setOnEditorActionListener((view, actionId, event) -> {
+            boolean enter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    && event.getAction() == KeyEvent.ACTION_DOWN;
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || enter) {
+                performSearch(searchField.getText().toString());
+                return true;
+            }
+            return false;
+        });
+        searchRow.addView(searchField, new LinearLayout.LayoutParams(0, dp(54), 1f));
+        searchRow.addView(taggedButton("Search  →", RED, "home-search-submit",
+                        () -> performSearch(searchField.getText().toString())),
+                margins(dp(132), dp(54), 9, 0, 0, 0));
+        content.addView(searchRow, margins(-1, -2, 0, 0, 0, 10));
+
+        HorizontalScrollView modeScroll = new HorizontalScrollView(this);
+        modeScroll.setHorizontalScrollBarEnabled(false);
+        modeScroll.setClipToPadding(false);
+        LinearLayout modes = horizontal();
+        modes.setGravity(Gravity.CENTER_VERTICAL);
+        modes.addView(text("SEARCH IN", 9, MUTED, true),
+                margins(-2, dp(38), 0, 0, 8, 0));
+        modes.addView(searchModeChip("Videos", SearchMode.VIDEOS, "search-mode-videos"),
+                margins(dp(92), dp(38), 0, 0, 7, 0));
+        modes.addView(searchModeChip("Channels", SearchMode.CHANNELS, "search-mode-channels"),
+                margins(dp(104), dp(38), 0, 0, 7, 0));
+        modes.addView(searchModeChip("Playlists", SearchMode.PLAYLISTS, "search-mode-playlists"),
+                new LinearLayout.LayoutParams(dp(100), dp(38)));
+        modeScroll.addView(modes, new HorizontalScrollView.LayoutParams(-2, -2));
+        content.addView(modeScroll, margins(-1, dp(40), 0, 0, 0, 16));
+    }
+
+    private void addNoticeCard(LinearLayout content, String message) {
+        TextView noticeView = text(message, 13, GOLD, false);
+        noticeView.setPadding(dp(16), dp(13), dp(16), dp(13));
+        noticeView.setLineSpacing(dp(2), 1f);
+        noticeView.setBackground(rounded(Color.rgb(48, 40, 27), 14, dp(1),
+                Color.rgb(92, 72, 44)));
+        content.addView(noticeView, margins(-1, -2, 0, 0, 0, 14));
+    }
+
+    private void addHomeHero(LinearLayout content) {
+        YouTubeApi.Video featured = latestSubscriptionVideos.isEmpty()
+                ? null : latestSubscriptionVideos.get(0);
+        LinearLayout hero = horizontal();
+        hero.setGravity(Gravity.CENTER_VERTICAL);
+        hero.setPadding(dp(24), dp(20), dp(20), dp(20));
+        GradientDrawable heroBackground = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.rgb(50, 34, 40), Color.rgb(25, 31, 41), Color.rgb(19, 23, 31)});
+        heroBackground.setCornerRadius(dp(24));
+        heroBackground.setStroke(dp(1), Color.rgb(76, 55, 63));
+        hero.setBackground(heroBackground);
+        hero.setClipChildren(false);
+        hero.setTag("home-featured-hero");
+        hero.setFocusable(true);
+        hero.setFocusableInTouchMode(true);
+        hero.setClickable(true);
+        hero.setContentDescription(featured == null ? "Open YouTube search"
+                : "Play featured video: " + featured.title);
+        hero.setOnFocusChangeListener((view, hasFocus) -> {
+            heroBackground.setStroke(dp(hasFocus ? 2 : 1),
+                    hasFocus ? Color.WHITE : Color.rgb(76, 55, 63));
+            view.animate().scaleX(hasFocus ? 1.012f : 1f)
+                    .scaleY(hasFocus ? 1.012f : 1f).setDuration(110).start();
+        });
+
+        LinearLayout copy = vertical();
+        TextView eyebrow = text(featured == null
+                        ? (TokenStore.hasToken(this) ? "YOUR SUBSCRIPTION FEED" : "WELCOME TO YOUTV")
+                        : "PICKED FROM YOUR SUBSCRIPTIONS",
+                10, RED, true);
+        eyebrow.setLetterSpacing(0.15f);
+        copy.addView(eyebrow, margins(-1, -2, 0, 0, 0, 7));
+        TextView title = text(featured == null ? "Your next favorite is waiting."
+                : featured.title, featured == null ? 25 : 22, TEXT, true);
+        title.setMaxLines(2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        copy.addView(title, margins(-1, -2, 0, 0, 0, 7));
+        String detail = featured == null
+                ? (TokenStore.hasToken(this)
+                        ? "Catch up on new uploads, or search YouTube for something different."
+                        : "Search videos, channels and playlists from one simple TV-friendly screen.")
+                : featured.channel + (featured.publishedAtMs > 0L
+                        ? "  ·  " + relativeTime(featured.publishedAtMs) : "");
+        TextView description = text(detail, 13, MUTED, false);
+        description.setMaxLines(2);
+        description.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        copy.addView(description, margins(-1, -2, 0, 0, 0, 13));
+
+        boolean compact = getResources().getConfiguration().screenWidthDp < 760;
+        LinearLayout actions = horizontal();
+        if (compact) actions.setOrientation(LinearLayout.VERTICAL);
+        int primaryWidth = compact ? 154 : 136;
+        actions.addView(button(featured == null ? "Browse videos" : "Play now", RED,
+                        featured == null ? this::openSearch : () -> playVideo(featured)),
+                new LinearLayout.LayoutParams(dp(primaryWidth), dp(44)));
+        if (featured != null) {
+            actions.addView(button("Details", SURFACE_ALT, () -> showVideoDetails(featured)),
+                    margins(dp(compact ? 154 : 112), dp(44), compact ? 0 : 8,
+                            compact ? 6 : 0, 0, 0));
+        } else if (!TokenStore.hasToken(this)) {
+            actions.addView(button("Connect Google", SURFACE_ALT, this::renderSettings),
+                    margins(dp(compact ? 154 : 142), dp(44), compact ? 0 : 8,
+                            compact ? 6 : 0, 0, 0));
+        }
+        copy.addView(actions);
+        LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        hero.addView(copy, copyParams);
+
+        if (getResources().getConfiguration().screenWidthDp >= 760) {
+            FrameLayout artwork = new FrameLayout(this);
+            artwork.setBackground(rounded(SURFACE_ALT, 18, 0, Color.TRANSPARENT));
+            artwork.setClipToOutline(true);
+            if (featured != null && !featured.thumbnailUrl.isEmpty()) {
+                ImageView thumbnail = new ImageView(this);
+                thumbnail.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                thumbnail.setContentDescription("Featured video: " + featured.title);
+                artwork.addView(thumbnail, new FrameLayout.LayoutParams(-1, -1));
+                loadThumbnail(featured.thumbnailUrl, thumbnail);
+            } else {
+                GradientDrawable artBackground = new GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        new int[]{Color.rgb(85, 42, 48), Color.rgb(33, 44, 59)});
+                artwork.setBackground(artBackground);
+                TextView mark = text("▶", 36, TEXT, true);
+                mark.setGravity(Gravity.CENTER);
+                artwork.addView(mark, new FrameLayout.LayoutParams(-1, -1));
+            }
+            if (featured != null) {
+                TextView playOverlay = text("▶", 17, TEXT, true);
+                playOverlay.setGravity(Gravity.CENTER);
+                playOverlay.setBackground(rounded(Color.argb(210, 7, 9, 12), 32, 0,
+                        Color.TRANSPARENT));
+                FrameLayout.LayoutParams playParams = new FrameLayout.LayoutParams(dp(48), dp(48),
+                        Gravity.CENTER);
+                artwork.addView(playOverlay, playParams);
+            }
+            LinearLayout.LayoutParams artworkParams = new LinearLayout.LayoutParams(dp(280), dp(158));
+            artworkParams.setMargins(dp(20), 0, 0, 0);
+            hero.addView(artwork, artworkParams);
+        }
+        hero.setOnClickListener(view -> {
+            if (featured != null) playVideo(featured);
+            else openSearch();
+        });
+        content.addView(hero, margins(-1, -2, 0, 0, 0, 24));
+    }
+
+    private void addVideoShelf(LinearLayout content, String title, List<YouTubeApi.Video> shelfVideos) {
+        if (shelfVideos == null || shelfVideos.isEmpty()) return;
+        if (title != null && !title.isEmpty()) {
+            LinearLayout heading = horizontal();
+            heading.setGravity(Gravity.CENTER_VERTICAL);
+            heading.addView(text(title, 21, TEXT, true),
+                    new LinearLayout.LayoutParams(0, dp(44), 1f));
+            heading.addView(text(String.valueOf(shelfVideos.size()), 12, MUTED, true));
+            content.addView(heading, margins(-1, -2, 0, 0, 0, 5));
+        }
+        HorizontalScrollView shelfScroll = new HorizontalScrollView(this);
+        shelfScroll.setHorizontalScrollBarEnabled(false);
+        shelfScroll.setClipToPadding(false);
+        shelfScroll.setClipChildren(false);
+        LinearLayout shelf = horizontal();
+        shelf.setGravity(Gravity.TOP);
+        shelf.setClipChildren(false);
+        shelf.setPadding(0, dp(5), dp(8), dp(14));
+        shelfScroll.addView(shelf, new HorizontalScrollView.LayoutParams(-2, -2));
+        for (YouTubeApi.Video video : shelfVideos) addShelfVideoCard(shelf, video);
+        content.addView(shelfScroll, margins(-1, -2, 0, 0, 0, 12));
+    }
+
+    private void addShelfVideoCard(LinearLayout shelf, YouTubeApi.Video video) {
+        int cardWidth = getResources().getConfiguration().screenWidthDp < 760 ? 286 : 316;
+        int actionWidth = cardWidth < 300 ? 80 : 88;
+        LinearLayout card = vertical();
+        card.setTag("video-card:" + video.id);
+        card.setFocusable(true);
+        card.setFocusableInTouchMode(true);
+        card.setClickable(true);
+        card.setPadding(dp(8), dp(8), dp(8), dp(9));
+        card.setBackground(rounded(SURFACE, 18, dp(1), OUTLINE));
+        card.setContentDescription("Play " + video.title);
+        card.setOnFocusChangeListener((view, hasFocus) -> {
+            view.setBackground(rounded(hasFocus ? SURFACE_FOCUS : SURFACE, 18,
+                    hasFocus ? dp(2) : dp(1), hasFocus ? RED : OUTLINE));
+            view.animate().scaleX(hasFocus ? 1.025f : 1f).scaleY(hasFocus ? 1.025f : 1f)
+                    .setDuration(110).start();
+        });
+
+        FrameLayout thumbnailFrame = new FrameLayout(this);
+        thumbnailFrame.setBackground(rounded(SURFACE_ALT, 13, 0, Color.TRANSPARENT));
+        thumbnailFrame.setClipToOutline(true);
+        ImageView thumbnail = new ImageView(this);
+        thumbnail.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        thumbnail.setContentDescription("Thumbnail for " + video.title);
+        thumbnailFrame.addView(thumbnail, new FrameLayout.LayoutParams(-1, -1));
+        loadThumbnail(video.thumbnailUrl, thumbnail);
+        String duration = formatDuration(video.duration);
+        if (!duration.isEmpty()) {
+            TextView durationTag = text(duration, 11, TEXT, true);
+            durationTag.setPadding(dp(6), dp(3), dp(6), dp(3));
+            durationTag.setBackground(rounded(Color.rgb(7, 9, 12), 6, 0, Color.TRANSPARENT));
+            FrameLayout.LayoutParams durationParams = new FrameLayout.LayoutParams(-2, -2,
+                    Gravity.BOTTOM | Gravity.END);
+            durationParams.setMargins(0, 0, dp(7), dp(7));
+            thumbnailFrame.addView(durationTag, durationParams);
+        }
+        int innerWidth = cardWidth - 16;
+        card.addView(thumbnailFrame, new LinearLayout.LayoutParams(dp(innerWidth), dp(innerWidth * 9 / 16)));
+
+        TextView name = text(video.title, 15, TEXT, true);
+        name.setMaxLines(2);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        card.addView(name, margins(-1, dp(44), 0, 8, 0, 3));
+        TextView channel = text(video.channel, 12, MUTED, true);
+        channel.setMaxLines(1);
+        channel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        card.addView(channel, margins(-1, -2, 0, 0, 0, 3));
+        StringBuilder statsText = new StringBuilder();
+        if (video.viewCount > 0L) statsText.append(formatCount(video.viewCount)).append(" views");
+        if (video.publishedAtMs > 0L) {
+            if (statsText.length() > 0) statsText.append("  ·  ");
+            statsText.append(relativeTime(video.publishedAtMs));
+        }
+        TextView stats = text(statsText.length() == 0 ? "YouTube video" : statsText.toString(),
+                11, MUTED, false);
+        stats.setMaxLines(1);
+        stats.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        card.addView(stats, margins(-1, -2, 0, 0, 0, 8));
+
+        LinearLayout actions = horizontal();
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.setClipChildren(false);
+        TextView details = shelfActionButton("Details", "Details for " + video.title,
+                SURFACE_ALT, actionWidth, () -> showVideoDetails(video));
+        actions.addView(details, new LinearLayout.LayoutParams(dp(actionWidth), dp(36)));
+        boolean alreadySaved = watchLaterVideoIds.contains(video.id);
+        TextView save = shelfActionButton(alreadySaved ? "Saved ✓" : "Save",
+                alreadySaved ? "Remove " + video.title + " from Watch Later"
+                        : "Save " + video.title + " to Watch Later",
+                SURFACE_ALT, actionWidth, () -> { });
+        save.setTag("watch-later-toggle:" + video.id);
+        save.setOnClickListener(view -> {
+            boolean saved = toggleWatchLater(video);
+            save.setText(saved ? "Saved ✓" : "Save");
+            save.setContentDescription(saved ? "Remove " + video.title + " from Watch Later"
+                    : "Save " + video.title + " to Watch Later");
+            if (!saved && screen == Screen.WATCH_LATER) renderWatchLater();
+        });
+        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(actionWidth), dp(36));
+        actionParams.setMargins(dp(4), 0, dp(4), 0);
+        actions.addView(save, actionParams);
+        boolean inAccountPlaylist = screen == Screen.PLAYLIST_ITEMS && selectedPlaylistIsAccountOwned;
+        TextView playlist = shelfActionButton(inAccountPlaylist ? "Remove" : "List",
+                inAccountPlaylist ? "Remove " + video.title + " from this playlist"
+                        : "Add " + video.title + " to a YouTube playlist",
+                SURFACE_ALT, actionWidth, () -> { });
+        playlist.setOnClickListener(view -> {
+            if (inAccountPlaylist) removeVideoFromPlaylist(video);
+            else openPlaylistPicker(video);
+        });
+        LinearLayout.LayoutParams playlistParams = new LinearLayout.LayoutParams(dp(actionWidth), dp(36));
+        playlistParams.setMargins(dp(4), 0, 0, 0);
+        actions.addView(playlist, playlistParams);
+        card.addView(actions, new LinearLayout.LayoutParams(-1, dp(38)));
+        card.setOnClickListener(view -> playVideo(video));
+        shelf.addView(card, margins(dp(cardWidth), -2, 0, 0, 10, 0));
+    }
+
+    private TextView shelfActionButton(String label, String description, int color,
+                                       int width, Runnable action) {
+        TextView view = button(label, color, action);
+        view.setTextSize(11);
+        view.setPadding(dp(3), dp(5), dp(3), dp(5));
+        view.setContentDescription(description);
+        return view;
     }
 
     private void showHomeFeed() {
         dataRequestId++;
         loading = false;
+        restoreHomeViewStateOnNextRender = false;
+        pendingHomeFocusTag = null;
+        pendingHomeSearchText = null;
+        pendingHomeScrollY = 0;
         lastQuery = "";
+        browsingSearch = false;
         showingSubscriptions = false;
         videos.clear();
         channels.clear();
         notice = "";
         renderHome();
+    }
+
+    private void openSearch() {
+        dataRequestId++;
+        loading = false;
+        restoreHomeViewStateOnNextRender = false;
+        pendingHomeFocusTag = null;
+        pendingHomeSearchText = null;
+        pendingHomeScrollY = 0;
+        lastQuery = "";
+        browsingSearch = true;
+        showingSubscriptions = false;
+        videos.clear();
+        channels.clear();
+        searchChannels.clear();
+        searchPlaylists.clear();
+        notice = "";
+        renderHome();
+        mainHandler.post(() -> {
+            if (screen == Screen.HOME && searchField != null) searchField.requestFocus();
+        });
     }
 
     private void ensureLatestSubscriptionFeedLoaded() {
@@ -703,94 +1152,96 @@ public final class MainActivity extends Activity {
 
     private void addLatestSubscriptionSection(LinearLayout content) {
         LinearLayout header = horizontal();
-        TextView title = text("LATEST FROM YOUR SUBSCRIPTIONS", 13, MUTED, true);
-        title.setLetterSpacing(0.08f);
-        header.addView(title, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titleCopy = vertical();
+        titleCopy.addView(text("Latest from your subscriptions", 21, TEXT, true));
+        if (subscriptionFeedLastUpdatedMs > 0L) {
+            titleCopy.addView(text("Updated " + relativeTime(subscriptionFeedLastUpdatedMs),
+                    11, MUTED, false));
+        }
+        header.addView(titleCopy, new LinearLayout.LayoutParams(0, -2, 1f));
         if (TokenStore.hasToken(this)) {
             String refreshLabel = subscriptionFeedLoading ? "Refreshing…"
                     : (subscriptionFeedLoadingMore ? "Loading…" : "Refresh");
-            header.addView(taggedButton(refreshLabel, SURFACE, "feed-refresh",
+            header.addView(taggedButton(refreshLabel, SURFACE_ALT, "feed-refresh",
                             this::refreshLatestSubscriptionFeed),
-                    new LinearLayout.LayoutParams(dp(118), dp(40)));
+                    new LinearLayout.LayoutParams(dp(116), dp(40)));
         }
-        content.addView(header, margins(-1, -2, 0, 0, 0, 4));
-
-        if (subscriptionFeedLastUpdatedMs > 0L) {
-            String updated = relativeTime(subscriptionFeedLastUpdatedMs);
-            content.addView(text("Updated " + updated, 12, MUTED, false),
-                    margins(-1, -2, 0, 0, 0, 10));
-        }
+        content.addView(header, margins(-1, -2, 0, 0, 0, 7));
 
         if (!TokenStore.hasToken(this)) {
-            content.addView(text("Connect a Google account to see recent uploads from your subscriptions.",
-                    15, MUTED, false), margins(-1, -2, 0, 0, 0, 14));
+            content.addView(emptyState("Follow your favorite channels",
+                    "Connect Google to see recent public uploads from channels you subscribe to."),
+                    margins(-1, -2, 0, 0, 0, 14));
             return;
         }
-
         if (subscriptionFeedLoading) {
             content.addView(text(latestSubscriptionVideos.isEmpty()
                             ? "Loading recent uploads…" : "Refreshing recent uploads…",
-                    14, TEXT, false), margins(-1, -2, 0, 0, 0, 8));
+                    13, MUTED, false), margins(-1, -2, 0, 2, 0, 8));
         } else if (subscriptionFeedLoadingMore) {
-            content.addView(text("Checking more subscribed channels…", 14, TEXT, false),
-                    margins(-1, -2, 0, 0, 0, 8));
+            content.addView(text("Checking more subscribed channels…", 13, MUTED, false),
+                    margins(-1, -2, 0, 2, 0, 8));
         }
-
         if (!subscriptionFeedError.isEmpty()) {
-            content.addView(text(subscriptionFeedError, 14, GOLD, false),
-                    margins(-1, -2, 0, 0, 0, 10));
+            addNoticeCard(content, subscriptionFeedError);
         }
-
         if (latestSubscriptionVideos.isEmpty()) {
             if (!subscriptionFeedLoading && !subscriptionFeedLoadingMore
                     && subscriptionFeedError.isEmpty()) {
                 String emptyMessage = AppPreferences.apiKey(this).isEmpty()
                         || AppPreferences.clientId(this).isEmpty()
-                        ? "Import the combined credentials JSON in Settings to load this feed."
+                        ? "Import credentials in Settings to load your subscription feed."
                         : "No recent public uploads were found in the channels checked so far.";
-                content.addView(text(emptyMessage, 15, MUTED, false),
+                content.addView(emptyState("Nothing new just yet", emptyMessage),
                         margins(-1, -2, 0, 0, 0, 14));
             }
         } else {
-            for (YouTubeApi.Video video : latestSubscriptionVideos) addVideoCard(content, video);
+            addVideoShelf(content, "", latestSubscriptionVideos);
         }
-
         if (!subscriptionFeedLoading && !subscriptionFeedNextPageToken.isEmpty()) {
-            String loadMoreLabel = subscriptionFeedLoadingMore
-                    ? "Loading more…" : "Load more channels";
-            content.addView(taggedButton(loadMoreLabel, SURFACE, "feed-load-more",
-                            this::loadMoreSubscriptionChannels),
-                    margins(dp(220), dp(46), 0, 4, 0, 14));
+            content.addView(taggedButton(subscriptionFeedLoadingMore
+                            ? "Loading more…" : "Load more channels", SURFACE_ALT,
+                            "feed-load-more", this::loadMoreSubscriptionChannels),
+                    margins(dp(220), dp(44), 0, 2, 0, 12));
         }
     }
 
     private void renderWatchLater() {
+        String previousFocusTag = currentFocusTag();
         screen = Screen.WATCH_LATER;
         notice = "";
-        LinearLayout root = pageRoot();
+        BrowsePage page = browsePage("watch-later");
+        LinearLayout root = page.root;
+        LinearLayout body = page.body;
         LinearLayout header = horizontal();
-        header.addView(taggedButton("Back", SURFACE, "watch-later-back", this::renderHome),
-                new LinearLayout.LayoutParams(dp(110), dp(48)));
-        TextView title = text("Watch later", 26, TEXT, true);
-        title.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
-        titleParams.setMargins(dp(18), 0, 0, 0);
-        header.addView(title, titleParams);
-        root.addView(header, new LinearLayout.LayoutParams(-1, dp(52)));
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout heading = vertical();
+        heading.addView(text("Watch later", 25, TEXT, true));
+        heading.addView(text("Your saved videos · stored on this device", 13, MUTED, false));
+        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
+        header.addView(text(String.valueOf(watchLaterVideos.size()) + " saved", 12, MUTED, true));
+        body.addView(header, margins(-1, -2, 0, 0, 0, 14));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
         LinearLayout content = vertical();
-        content.setPadding(0, dp(12), 0, dp(24));
-        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        content.setClipChildren(false);
         if (watchLaterVideos.isEmpty()) {
-            content.addView(text("Your Watch Later list is empty. Save a video from Home or Search.",
-                    16, MUTED, false), margins(-1, -2, 0, 4, 0, 12));
+            content.addView(emptyState("Nothing saved yet",
+                    "Save a video from Home or Search and it will be kept on this device."),
+                    margins(-1, -2, 0, 4, 0, 12));
         } else {
-            for (YouTubeApi.Video video : watchLaterVideos) addVideoCard(content, video);
+            addVideoShelf(content, "Saved videos", watchLaterVideos);
         }
+        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+        body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
+        if (!savedVideos.isEmpty()) {
+            setBrowseRightTarget(root, "watch-later", "video-card:" + savedVideos.get(0).id);
+        }
+        focusBrowseItem(root, "watch-later", previousFocusTag);
     }
 
     private void openAccountPlaylists() {
@@ -805,7 +1256,7 @@ public final class MainActivity extends Activity {
         if (screen == Screen.HOME) captureHomeViewState();
         screen = Screen.PLAYLISTS;
         if (!accountPlaylistsLoaded && !accountPlaylistsLoading) fetchAccountPlaylists(false);
-        renderAccountPlaylists();
+        else renderAccountPlaylists();
     }
 
     private void fetchAccountPlaylists(boolean append) {
@@ -885,74 +1336,87 @@ public final class MainActivity extends Activity {
     }
 
     private void renderAccountPlaylists() {
+        String previousFocusTag = currentFocusTag();
         screen = Screen.PLAYLISTS;
-        LinearLayout root = pageRoot();
+        BrowsePage page = browsePage("playlists");
+        LinearLayout root = page.root;
+        LinearLayout body = page.body;
         LinearLayout header = horizontal();
-        header.addView(taggedButton("Home", SURFACE, "playlists-home", this::renderHome),
-                new LinearLayout.LayoutParams(dp(110), dp(48)));
-        TextView title = text("My YouTube playlists", 24, TEXT, true);
-        title.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(title, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout heading = vertical();
+        heading.addView(text("Your playlists", 25, TEXT, true));
+        heading.addView(text("Collections from your YouTube account", 13, MUTED, false));
+        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
         if (AppPreferences.writeScopeGranted(this)) {
-            header.addView(taggedButton("Create playlist", SURFACE, "playlist-create",
-                    this::showCreatePlaylist), new LinearLayout.LayoutParams(dp(170), dp(48)));
+            header.addView(taggedButton("＋  Create playlist", RED, "playlist-create",
+                    this::showCreatePlaylist), new LinearLayout.LayoutParams(dp(178), dp(44)));
         } else {
-            header.addView(taggedButton("Enable editing", SURFACE, "playlist-enable-editing",
-                    this::enablePlaylistManagement), new LinearLayout.LayoutParams(dp(165), dp(48)));
+            header.addView(taggedButton("Enable editing", SURFACE_ALT, "playlist-enable-editing",
+                    this::enablePlaylistManagement), new LinearLayout.LayoutParams(dp(160), dp(44)));
         }
-        root.addView(header, new LinearLayout.LayoutParams(-1, dp(52)));
+        body.addView(header, margins(-1, -2, 0, 0, 0, 10));
 
-        TextView description = text("These playlists belong to your signed-in YouTube account. Watch Later remains a separate local list.",
-                14, MUTED, false);
+        TextView description = text("Your YouTube playlists, separate from the Watch Later list stored on this device.",
+                13, MUTED, false);
         description.setLineSpacing(dp(2), 1f);
-        root.addView(description, margins(-1, -2, 0, 0, 0, 12));
+        body.addView(description, margins(-1, -2, 0, 0, 0, 12));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
         LinearLayout content = vertical();
-        content.setPadding(0, dp(8), 0, dp(24));
+        content.setClipChildren(false);
+        content.setPadding(0, dp(4), 0, dp(24));
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         LinearLayout actions = horizontal();
-        actions.addView(taggedButton(accountPlaylistsLoading ? "Refreshing…" : "Refresh",
-                        SURFACE, "playlists-refresh", () -> fetchAccountPlaylists(false)),
-                new LinearLayout.LayoutParams(dp(130), dp(42)));
+        actions.addView(taggedButton(accountPlaylistsLoading ? "Refreshing…" : "Refresh playlists",
+                        SURFACE_ALT, "playlists-refresh", () -> fetchAccountPlaylists(false)),
+                new LinearLayout.LayoutParams(dp(150), dp(42)));
         if (!AppPreferences.writeScopeGranted(this)) {
-            TextView access = text("Viewing uses YouTube read-only access. Editing requires a separate Google consent.",
-                    14, MUTED, false);
+            TextView access = text("Browsing is read-only. Editing asks for a separate Google consent.",
+                    13, MUTED, false);
             access.setGravity(Gravity.CENTER_VERTICAL);
             actions.addView(access, margins(-1, -2, 0, 0, 0, 0));
         }
-        content.addView(actions, margins(-1, -2, 0, 0, 0, 10));
+        content.addView(actions, margins(-1, -2, 0, 0, 0, 12));
 
         if (accountPlaylistsLoading) {
-            content.addView(text("Loading your playlists…", 16, TEXT, false),
+            content.addView(text("Loading your playlists…", 15, MUTED, false),
                     margins(-1, -2, 0, 0, 0, 10));
         }
         if (!accountPlaylistsError.isEmpty()) {
-            content.addView(text(accountPlaylistsError, 14, GOLD, false),
-                    margins(-1, -2, 0, 0, 0, 10));
+            addNoticeCard(content, accountPlaylistsError);
         }
         if (accountPlaylistsLoaded && accountPlaylists.isEmpty() && accountPlaylistsError.isEmpty()
                 && !accountPlaylistsLoading) {
-            content.addView(text("No playlists were found for this YouTube account.", 16, MUTED, false),
-                    margins(-1, -2, 0, 0, 0, 10));
+            content.addView(emptyState("No playlists found",
+                            "Create your first playlist or check back after adding one on YouTube."),
+                    margins(-1, -2, 0, 0, 0, 12));
         }
         for (YouTubeApi.Playlist playlist : accountPlaylists) {
             addPlaylistRow(content, playlist, false);
         }
         if (!accountPlaylistsLoading && !accountPlaylistsNextPageToken.isEmpty()) {
             content.addView(taggedButton(accountPlaylistsLoadingMore
-                            ? "Loading more…" : "Load more playlists", SURFACE,
+                            ? "Loading more…" : "Load more playlists", SURFACE_ALT,
                     "playlists-load-more", () -> fetchAccountPlaylists(true)),
-                    margins(dp(220), dp(46), 0, 6, 0, 12));
+                    margins(dp(220), dp(44), 0, 6, 0, 12));
         }
         if (accountPlaylistsLoadingMore) {
-            content.addView(text("Loading more playlists…", 14, TEXT, false),
+            content.addView(text("Loading more playlists…", 13, MUTED, false),
                     margins(-1, -2, 0, 0, 0, 8));
         }
         setContentView(root);
+        if (!accountPlaylists.isEmpty()) {
+            setBrowseRightTarget(root, "playlists",
+                    "playlist-card:" + accountPlaylists.get(0).id, "playlists-refresh");
+        } else {
+            setBrowseRightTarget(root, "playlists", "playlist-create",
+                    "playlist-enable-editing", "playlists-refresh");
+        }
+        focusBrowseItem(root, "playlists", previousFocusTag);
     }
 
     private void addPlaylistRow(LinearLayout content, YouTubeApi.Playlist playlist, boolean picker) {
@@ -1028,7 +1492,6 @@ public final class MainActivity extends Activity {
         selectedPlaylistError = "";
         screen = Screen.PLAYLIST_ITEMS;
         loadSelectedPlaylistPage(false);
-        renderPlaylistItems();
     }
 
     private void loadSelectedPlaylistPage(boolean append) {
@@ -1084,31 +1547,37 @@ public final class MainActivity extends Activity {
     }
 
     private void renderPlaylistItems() {
+        String previousFocusTag = currentFocusTag();
         screen = Screen.PLAYLIST_ITEMS;
         if (selectedPlaylist == null) {
             renderAccountPlaylists();
             return;
         }
-        LinearLayout root = pageRoot();
+        BrowsePage page = browsePage("playlists");
+        LinearLayout root = page.root;
+        LinearLayout body = page.body;
         LinearLayout header = horizontal();
+        header.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(taggedButton("← Back", SURFACE_ALT, "playlist-items-back",
                 () -> renderPreviousPlaylistScreen(screenBeforePlaylistItems)),
-                new LinearLayout.LayoutParams(dp(128), dp(44)));
+                new LinearLayout.LayoutParams(dp(112), dp(44)));
         TextView title = text(selectedPlaylist.title, 23, TEXT, true);
         title.setGravity(Gravity.CENTER_VERTICAL);
         title.setMaxLines(1);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         header.addView(title, new LinearLayout.LayoutParams(0, dp(48), 1f));
-        header.addView(taggedButton("Refresh", SURFACE, "playlist-items-refresh",
-                () -> loadSelectedPlaylistPage(false)), new LinearLayout.LayoutParams(dp(115), dp(48)));
-        root.addView(header, new LinearLayout.LayoutParams(-1, dp(52)));
+        header.addView(taggedButton("Refresh", SURFACE_ALT, "playlist-items-refresh",
+                () -> loadSelectedPlaylistPage(false)), new LinearLayout.LayoutParams(dp(112), dp(44)));
+        body.addView(header, margins(-1, dp(52), 0, 0, 0, 12));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout content = vertical();
         content.setPadding(0, dp(12), 0, dp(24));
+        scroll.setClipToPadding(false);
+        content.setClipChildren(false);
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         content.addView(text(selectedPlaylist.itemCount + " videos · " + selectedPlaylist.privacyStatus,
                 13, MUTED, false), margins(-1, -2, 0, 0, 0, 10));
         if (playlistMutationLoading) {
@@ -1140,6 +1609,14 @@ public final class MainActivity extends Activity {
                     margins(-1, -2, 0, 0, 0, 8));
         }
         setContentView(root);
+        if (!selectedPlaylistVideos.isEmpty()) {
+            setBrowseRightTarget(root, "playlists",
+                    "video-card:" + selectedPlaylistVideos.get(0).id, "playlist-items-refresh");
+        } else {
+            setBrowseRightTarget(root, "playlists", "playlist-items-refresh",
+                    "playlist-items-back");
+        }
+        focusBrowseItem(root, "playlists", previousFocusTag);
     }
 
     private void openPlaylistPicker(YouTubeApi.Video video) {
@@ -1158,13 +1635,17 @@ public final class MainActivity extends Activity {
         playlistMutationError = "";
         screen = Screen.PLAYLIST_PICKER;
         if (!accountPlaylistsLoaded && !accountPlaylistsLoading) fetchAccountPlaylists(false);
-        renderPlaylistPicker();
+        else renderPlaylistPicker();
     }
 
     private void renderPlaylistPicker() {
+        String previousFocusTag = currentFocusTag();
         screen = Screen.PLAYLIST_PICKER;
-        LinearLayout root = pageRoot();
+        BrowsePage page = browsePage("playlists");
+        LinearLayout root = page.root;
+        LinearLayout body = page.body;
         LinearLayout header = horizontal();
+        header.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(taggedButton("Back", SURFACE, "playlist-picker-back",
                 this::returnFromPlaylistPicker), new LinearLayout.LayoutParams(dp(110), dp(48)));
         TextView title = text("Add to a YouTube playlist", 24, TEXT, true);
@@ -1172,21 +1653,23 @@ public final class MainActivity extends Activity {
         header.addView(title, new LinearLayout.LayoutParams(0, dp(48), 1f));
         header.addView(taggedButton("Create playlist", SURFACE, "playlist-picker-create",
                 this::showCreatePlaylist), new LinearLayout.LayoutParams(dp(170), dp(48)));
-        root.addView(header, new LinearLayout.LayoutParams(-1, dp(52)));
+        body.addView(header, margins(-1, dp(52), 0, 0, 0, 8));
 
         String videoTitle = playlistActionVideo == null ? "" : playlistActionVideo.title;
         TextView subtitle = text("Choose a destination for “" + videoTitle + "”.",
                 15, MUTED, false);
         subtitle.setMaxLines(2);
         subtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        root.addView(subtitle, margins(-1, -2, 0, 0, 0, 12));
+        body.addView(subtitle, margins(-1, -2, 0, 0, 0, 12));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
         LinearLayout content = vertical();
         content.setPadding(0, dp(8), 0, dp(24));
+        content.setClipChildren(false);
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         if (!AppPreferences.writeScopeGranted(this)) {
             content.addView(text("Selecting a playlist will ask Google for permission to manage YouTube playlists.",
                     14, MUTED, false), margins(-1, -2, 0, 0, 0, 10));
@@ -1223,6 +1706,14 @@ public final class MainActivity extends Activity {
                     margins(dp(220), dp(46), 0, 6, 0, 12));
         }
         setContentView(root);
+        if (!accountPlaylists.isEmpty()) {
+            setBrowseRightTarget(root, "playlists",
+                    "playlist-card:" + accountPlaylists.get(0).id, "playlist-picker-create");
+        } else {
+            setBrowseRightTarget(root, "playlists", "playlist-picker-create",
+                    "playlist-picker-back");
+        }
+        focusBrowseItem(root, "playlists", previousFocusTag);
     }
 
     private void returnFromPlaylistPicker() {
@@ -1246,21 +1737,25 @@ public final class MainActivity extends Activity {
 
     private void renderCreatePlaylist() {
         screen = Screen.PLAYLIST_CREATE;
-        LinearLayout root = pageRoot();
+        BrowsePage page = browsePage("playlists");
+        LinearLayout root = page.root;
+        LinearLayout body = page.body;
         LinearLayout header = horizontal();
+        header.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(taggedButton("Back", SURFACE, "playlist-create-back",
                 this::returnFromPlaylistCreate), new LinearLayout.LayoutParams(dp(110), dp(48)));
         TextView title = text("Create YouTube playlist", 24, TEXT, true);
         title.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(title, new LinearLayout.LayoutParams(0, dp(48), 1f));
-        root.addView(header, new LinearLayout.LayoutParams(-1, dp(52)));
+        body.addView(header, margins(-1, dp(52), 0, 0, 0, 12));
 
         TextView help = text("New playlists are created as private. You can change their visibility on YouTube.",
                 15, MUTED, false);
         help.setLineSpacing(dp(2), 1f);
-        root.addView(help, margins(-1, -2, 0, 10, 0, 14));
+        body.addView(help, margins(-1, -2, 0, 10, 0, 14));
         EditText input = new EditText(this);
         input.setSingleLine(true);
+        input.setTag("playlist-create-title");
         input.setTextSize(18);
         input.setTextColor(TEXT);
         input.setHintTextColor(MUTED);
@@ -1272,19 +1767,20 @@ public final class MainActivity extends Activity {
         input.setPadding(dp(16), dp(10), dp(16), dp(10));
         input.setBackground(rounded(SURFACE, 12, 0, Color.TRANSPARENT));
         input.setText(pendingPlaylistTitle);
-        root.addView(input, new LinearLayout.LayoutParams(-1, dp(56)));
+        body.addView(input, new LinearLayout.LayoutParams(-1, dp(56)));
 
         if (!playlistMutationError.isEmpty()) {
-            root.addView(text(playlistMutationError, 14, GOLD, false),
+            body.addView(text(playlistMutationError, 14, GOLD, false),
                     margins(-1, -2, 0, 12, 0, 8));
         }
-        root.addView(button(playlistMutationLoading ? "Creating…" : "Create playlist", RED, () -> {
+        body.addView(button(playlistMutationLoading ? "Creating…" : "Create playlist", RED, () -> {
             pendingPlaylistTitle = input.getText().toString().trim();
             input.setText(pendingPlaylistTitle);
             createAccountPlaylist();
         }), margins(dp(220), dp(50), 0, 14, 0, 8));
         setContentView(root);
-        if (!playlistMutationLoading && pendingPlaylistTitle.isEmpty()) input.requestFocus();
+        setBrowseRightTarget(root, "playlists", "playlist-create-title", "playlist-create-back");
+        if (!playlistMutationLoading) input.requestFocus();
     }
 
     private void returnFromPlaylistCreate() {
@@ -1548,24 +2044,29 @@ public final class MainActivity extends Activity {
     }
 
     private void renderSettings(String message) {
+        String previousFocusTag = currentFocusTag();
         screen = Screen.SETTINGS;
-        LinearLayout root = pageRoot();
+        BrowsePage page = browsePage("settings");
+        LinearLayout root = page.root;
+        LinearLayout body = page.body;
         LinearLayout header = horizontal();
-        header.addView(button("Back", SURFACE, this::renderHome),
-                new LinearLayout.LayoutParams(dp(110), dp(48)));
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(taggedButton("← Home", SURFACE_ALT, "settings-back", this::renderHome),
+                new LinearLayout.LayoutParams(dp(112), dp(44)));
         TextView title = text("Settings", 26, TEXT, true);
         title.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
         titleParams.setMargins(dp(18), 0, 0, 0);
         header.addView(title, titleParams);
-        root.addView(header, new LinearLayout.LayoutParams(-1, dp(52)));
+        body.addView(header, margins(-1, dp(52), 0, 0, 0, 12));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
         LinearLayout content = vertical();
         content.setPadding(0, dp(12), 0, dp(24));
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         TextView intro = text("Connect your own Google Cloud project", 20, TEXT, true);
         content.addView(intro, margins(-1, -2, 0, 4, 0, 8));
@@ -1576,7 +2077,8 @@ public final class MainActivity extends Activity {
 
         content.addView(text("Combined API and OAuth credentials", 15, TEXT, true),
                 margins(-1, -2, 0, 0, 0, 7));
-        content.addView(button("Import credentials JSON", SURFACE, this::chooseCredentialsJson),
+        content.addView(taggedButton("Import credentials JSON", SURFACE, "settings-import",
+                        this::chooseCredentialsJson),
                 margins(dp(250), dp(48), 0, 0, 0, 8));
         TextView importHelp = text("The file needs client_id, client_secret, and youtube_api_key. The OAuth ID and secret must come from the same TV / limited-input client.",
                 14, MUTED, false);
@@ -1587,7 +2089,8 @@ public final class MainActivity extends Activity {
                 14, MUTED, false);
         content.addView(security, margins(-1, -2, 0, 0, 0, 16));
 
-        content.addView(button("Sign in with Google", SURFACE, this::startGoogleSignIn),
+        content.addView(taggedButton("Sign in with Google", SURFACE, "settings-sign-in",
+                        this::startGoogleSignIn),
                 margins(dp(220), dp(50), 0, 0, 0, 10));
         TextView playlistHelp = text("Browsing subscriptions and playlists uses read-only YouTube access. Following or unfollowing channels, creating playlists, adding videos, or removing playlist items asks for a separate Google permission before the first write. Youtv does not access watch history.",
                 14, MUTED, false);
@@ -1602,11 +2105,12 @@ public final class MainActivity extends Activity {
                 content.addView(text("Channel and playlist actions are enabled for this account.",
                         14, MUTED, false), margins(-1, -2, 0, 0, 0, 8));
             } else {
-                content.addView(button("Enable channel & playlist actions", SURFACE,
-                        () -> startGoogleSignIn(true, null)),
+                content.addView(taggedButton("Enable channel & playlist actions", SURFACE,
+                        "settings-enable-writing", () -> startGoogleSignIn(true, null)),
                         margins(dp(270), dp(48), 0, 0, 0, 10));
             }
-            content.addView(button("Sign out on this device", SURFACE, this::signOut),
+            content.addView(taggedButton("Sign out on this device", SURFACE, "settings-sign-out",
+                            this::signOut),
                     margins(dp(230), dp(48), 0, 0, 0, 12));
         }
 
@@ -1614,6 +2118,9 @@ public final class MainActivity extends Activity {
         settingsMessage.setLineSpacing(dp(2), 1f);
         content.addView(settingsMessage, margins(-1, -2, 0, 8, 0, 12));
         setContentView(root);
+        setBrowseRightTarget(root, "settings", "settings-import", "settings-sign-in",
+                "settings-enable-writing", "settings-sign-out", "settings-back");
+        focusBrowseItem(root, "settings", previousFocusTag);
     }
 
     private void chooseCredentialsJson() {
@@ -1772,9 +2279,11 @@ public final class MainActivity extends Activity {
             renderSettings("Connect a Google account before loading subscriptions.");
             return;
         }
+        if (screen == Screen.HOME) captureHomeViewState();
         channels.clear();
         subscriptionListNextPageToken = "";
         showingSubscriptions = true;
+        browsingSearch = false;
         lastQuery = "";
         videos.clear();
         searchChannels.clear();
@@ -1841,7 +2350,7 @@ public final class MainActivity extends Activity {
     private void selectSearchMode(SearchMode mode) {
         if (mode == null || searchMode == mode) return;
         String pendingQuery = searchField == null ? lastQuery : searchField.getText().toString();
-        if (lastQuery.isEmpty()) captureHomeViewState();
+        if (screen == Screen.HOME) captureHomeViewState();
         searchMode = mode;
         if (!lastQuery.isEmpty()) {
             performSearch(lastQuery);
@@ -1860,12 +2369,16 @@ public final class MainActivity extends Activity {
         loading = false;
         String cleaned = query == null ? "" : query.trim();
         if (cleaned.isEmpty()) {
+            restoreHomeViewStateOnNextRender = false;
+            pendingHomeFocusTag = null;
+            pendingHomeSearchText = null;
             lastQuery = "";
+            browsingSearch = true;
             showingSubscriptions = false;
             videos.clear();
             searchChannels.clear();
             searchPlaylists.clear();
-            notice = "Type a title, creator or playlist to search.";
+            notice = "";
             renderHome();
             if (searchField != null) searchField.requestFocus();
             return;
@@ -1879,6 +2392,7 @@ public final class MainActivity extends Activity {
         }
         SearchMode requestedMode = searchMode;
         lastQuery = cleaned;
+        browsingSearch = true;
         showingSubscriptions = false;
         videos.clear();
         channels.clear();
