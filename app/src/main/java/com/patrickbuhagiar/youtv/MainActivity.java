@@ -1238,8 +1238,8 @@ public final class MainActivity extends Activity {
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
         body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
-        if (!savedVideos.isEmpty()) {
-            setBrowseRightTarget(root, "watch-later", "video-card:" + savedVideos.get(0).id);
+        if (!watchLaterVideos.isEmpty()) {
+            setBrowseRightTarget(root, "watch-later", "video-card:" + watchLaterVideos.get(0).id);
         }
         focusBrowseItem(root, "watch-later", previousFocusTag);
     }
