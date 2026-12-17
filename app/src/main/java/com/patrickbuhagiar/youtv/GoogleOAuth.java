@@ -38,7 +38,20 @@ final class GoogleOAuth {
         values.put("client_id", clientId);
         values.put("scope", writeAccess
                 ? SCOPE_YOUTUBE_WRITE : SCOPE_YOUTUBE_READONLY);
-        JSONObject response = postForm(DEVICE_CODE_URL, values);
+        JSONObject response;
+        try {
+            response = postForm(DEVICE_CODE_URL, values);
+        } catch (OAuthException exception) {
+            if (writeAccess && "invalid_scope".equals(exception.error)) {
+                throw new IOException("Google rejected the YouTube write scope before issuing a device code. "
+                        + "In the Google Cloud project that owns this imported TV / limited-input OAuth client, "
+                        + "confirm YouTube Data API v3 is enabled and youtube.force-ssl is listed under OAuth "
+                        + "Data Access. If it is already listed, Google is rejecting this scope for the current "
+                        + "device-flow client; no write authorization was issued. Google said: "
+                        + exception.getMessage());
+            }
+            throw exception;
+        }
         String deviceCode = response.optString("device_code", "");
         String userCode = response.optString("user_code", "");
         String verificationUrl = response.optString("verification_url",
