@@ -81,6 +81,25 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private static final class AspectRatioFrameLayout extends FrameLayout {
+        AspectRatioFrameLayout(android.content.Context context) {
+            super(context);
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int widthMode = MeasureSpec.getMode(widthMeasureSpec);
+            if (widthMode == MeasureSpec.UNSPECIFIED) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                return;
+            }
+            int width = MeasureSpec.getSize(widthMeasureSpec);
+            int height = Math.round(width * 9f / 16f);
+            super.onMeasure(widthMeasureSpec,
+                    MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+        }
+    }
+
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService ioExecutor = Executors.newFixedThreadPool(3);
     private final AtomicBoolean authCancelled = new AtomicBoolean(false);
@@ -158,6 +177,7 @@ public final class MainActivity extends Activity {
     private LinearLayout playerRoot;
     private LinearLayout playerBar;
     private FrameLayout videoSlot;
+    private TextView playerSettingsButton;
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
 
@@ -199,6 +219,58 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && screen == Screen.PLAYER && activeWebView != null) {
+            enterPlaybackFullscreen();
+        }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (screen == Screen.PLAYER) {
+            int keyCode = event.getKeyCode();
+            boolean keyDown = event.getAction() == KeyEvent.ACTION_DOWN;
+            boolean firstPress = keyDown && event.getRepeatCount() == 0;
+            switch (keyCode) {
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                    if (firstPress) seekPlayback(-10);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                    if (firstPress) seekPlayback(10);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_CENTER:
+                case KeyEvent.KEYCODE_ENTER:
+                case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                    if (firstPress) {
+                        if (playerSettingsButton != null && playerSettingsButton.hasFocus()) {
+                            showVideoSettings();
+                        } else {
+                            togglePlayback();
+                        }
+                    }
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                    if (firstPress) togglePlayback();
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_PLAY:
+                    if (firstPress) setPlaybackPaused(false);
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                    if (firstPress) setPlaybackPaused(true);
+                    return true;
+                case KeyEvent.KEYCODE_MENU:
+                case KeyEvent.KEYCODE_SETTINGS:
+                    if (firstPress) showVideoSettings();
+                    return true;
+                default:
+                    break;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
     protected void onDestroy() {
         authCancelled.set(true);
         dataRequestId++;
@@ -208,6 +280,7 @@ public final class MainActivity extends Activity {
         playlistMutationRequestId++;
         subscriptionMutationRequestId++;
         destroyPlayer();
+        exitPlaybackFullscreen();
         ioExecutor.shutdownNow();
         super.onDestroy();
     }
@@ -315,7 +388,7 @@ public final class MainActivity extends Activity {
         }
         String activeSection = showingSubscriptions ? "subscriptions"
                 : (browsingSearch || !lastQuery.isEmpty() ? "search" : "home");
-        BrowsePage page = browsePage(activeSection);
+        BrowsePage page = browsePage();
         LinearLayout root = page.root;
         LinearLayout body = page.body;
 
@@ -427,13 +500,13 @@ public final class MainActivity extends Activity {
 
         setContentView(root);
         if (activeSection.equals("search")) {
-            setBrowseRightTarget(root, activeSection, "home-search-field", "home-account");
+            setMenuContentTarget(root, "home-search-field", "home-account");
         } else if (activeSection.equals("subscriptions")) {
             String firstChannelTag = channels.isEmpty() ? "subscriptions-refresh"
                     : "channel-card:" + channels.get(0).id;
-            setBrowseRightTarget(root, activeSection, firstChannelTag, "subscriptions-refresh");
+            setMenuContentTarget(root, firstChannelTag, "subscriptions-refresh");
         } else {
-            setBrowseRightTarget(root, activeSection, "home-featured-hero", "home-account");
+            setMenuContentTarget(root, "home-featured-hero", "home-account");
         }
         if (restoreHomeViewStateOnNextRender) {
             String focusTag = pendingHomeFocusTag;
@@ -454,139 +527,54 @@ public final class MainActivity extends Activity {
                 if (target != null) target.requestFocus();
             });
         } else {
-            focusBrowseItem(root, activeSection);
+            focusBrowseItem(root, null);
         }
     }
 
-    private BrowsePage browsePage(String activeSection) {
+    private BrowsePage browsePage() {
         LinearLayout root = pageRoot();
-        root.setOrientation(LinearLayout.HORIZONTAL);
-        boolean compact = getResources().getConfiguration().screenWidthDp < 760;
-        root.setPadding(dp(compact ? 12 : 22), dp(compact ? 12 : 18),
-                dp(compact ? 12 : 22), dp(compact ? 12 : 18));
+        root.setPadding(dp(24), dp(12), dp(24), dp(14));
         root.setClipChildren(false);
 
-        LinearLayout rail = navigationRail(activeSection, compact);
-        root.addView(rail, new LinearLayout.LayoutParams(dp(compact ? 64 : 198), -1));
+        LinearLayout topBar = horizontal();
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        TextView playMark = text("▶", 14, TEXT, true);
+        playMark.setGravity(Gravity.CENTER);
+        playMark.setBackground(rounded(RED, 12, 0, Color.TRANSPARENT));
+        topBar.addView(playMark, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        LinearLayout brand = vertical();
+        brand.setPadding(dp(10), 0, 0, 0);
+        brand.addView(text("YOUTV", 19, TEXT, true));
+        TextView caption = text("TV VIDEO PLAYER", 8, MUTED, true);
+        caption.setLetterSpacing(0.12f);
+        brand.addView(caption);
+        topBar.addView(brand, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView menuButton = taggedButton("☰  Menu", SURFACE_ALT, "nav-menu",
+                this::showNavigationMenu);
+        menuButton.setContentDescription("Open navigation menu");
+        topBar.addView(menuButton, new LinearLayout.LayoutParams(dp(126), dp(46)));
+        root.addView(topBar, margins(-1, dp(50), 0, 0, 0, 12));
+
         LinearLayout body = vertical();
         body.setClipChildren(false);
-        LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(0, -1, 1f);
-        bodyParams.setMargins(dp(compact ? 14 : 24), 0, 0, 0);
-        root.addView(body, bodyParams);
+        root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1f));
         return new BrowsePage(root, body);
     }
 
-    private LinearLayout navigationRail(String activeSection, boolean compact) {
-        LinearLayout rail = vertical();
-        rail.setPadding(dp(compact ? 5 : 11), dp(compact ? 9 : 14),
-                dp(compact ? 5 : 11), dp(compact ? 8 : 12));
-        rail.setBackground(rounded(Color.rgb(16, 19, 25), 23, dp(1), OUTLINE));
-        rail.setClipChildren(false);
-
-        LinearLayout brand = horizontal();
-        brand.setGravity(Gravity.CENTER_VERTICAL | (compact ? Gravity.CENTER_HORIZONTAL : Gravity.START));
-        TextView playMark = text("▶", 15, TEXT, true);
-        playMark.setGravity(Gravity.CENTER);
-        playMark.setBackground(rounded(RED, 13, 0, Color.TRANSPARENT));
-        brand.addView(playMark, new LinearLayout.LayoutParams(dp(38), dp(38)));
-        if (!compact) {
-            LinearLayout brandText = vertical();
-            brandText.setPadding(dp(10), 0, 0, 0);
-            brandText.addView(text("YOUTV", 19, TEXT, true));
-            TextView tagline = text("WATCH TOGETHER", 8, MUTED, true);
-            tagline.setLetterSpacing(0.13f);
-            brandText.addView(tagline);
-            brand.addView(brandText, new LinearLayout.LayoutParams(0, -2, 1f));
-        }
-        rail.addView(brand, margins(-1, dp(44), 0, 0, 0, dp(compact ? 9 : 20)));
-        View divider = new View(this);
-        divider.setBackgroundColor(OUTLINE);
-        rail.addView(divider, margins(-1, dp(1), dp(compact ? 3 : 5), 0,
-                dp(compact ? 3 : 5), dp(compact ? 8 : 16)));
-
-        ScrollView menuScroll = new ScrollView(this);
-        menuScroll.setVerticalScrollBarEnabled(false);
-        menuScroll.setFillViewport(false);
-        LinearLayout menu = vertical();
-        if (!compact) {
-            TextView browseLabel = text("BROWSE", 10, MUTED, true);
-            browseLabel.setLetterSpacing(0.13f);
-            menu.addView(browseLabel, margins(-1, -2, dp(10), 0, 0, 7));
-        }
-        menu.addView(navigationItem("⌂", "Home", "home", activeSection.equals("home"),
-                        compact, this::showHomeFeed),
-                margins(-1, dp(compact ? 52 : 48), 0, 2, 0, 3));
-        menu.addView(navigationItem("⌕", "Search", "search", activeSection.equals("search"),
-                        compact, this::openSearch),
-                margins(-1, dp(compact ? 52 : 48), 0, 2, 0, 3));
-        menu.addView(navigationItem("◉", "Subscriptions", "subscriptions",
-                        activeSection.equals("subscriptions"), compact, this::loadSubscriptions),
-                margins(-1, dp(compact ? 52 : 48), 0, 2, 0, 3));
-        if (!compact) {
-            TextView libraryLabel = text("YOUR LIBRARY", 10, MUTED, true);
-            libraryLabel.setLetterSpacing(0.13f);
-            menu.addView(libraryLabel, margins(-1, -2, dp(10), dp(16), 0, 7));
-        }
-        menu.addView(navigationItem("◷", "Watch later", "watch-later",
-                        activeSection.equals("watch-later"), compact, this::renderWatchLater),
-                margins(-1, dp(compact ? 52 : 48), 0, 2, 0, 3));
-        menu.addView(navigationItem("▤", "Playlists", "playlists",
-                        activeSection.equals("playlists"), compact, this::openAccountPlaylists),
-                margins(-1, dp(compact ? 52 : 48), 0, 2, 0, 3));
-        if (!compact) {
-            TextView accountState = text(TokenStore.hasToken(this)
-                            ? "GOOGLE ACCOUNT CONNECTED" : "CONNECT GOOGLE FOR MORE",
-                    9, MUTED, true);
-            accountState.setLetterSpacing(0.05f);
-            accountState.setMaxLines(2);
-            menu.addView(accountState, margins(-1, -2, dp(9), dp(14), dp(4), 7));
-        }
-        menuScroll.addView(menu, new ScrollView.LayoutParams(-1, -2));
-        rail.addView(menuScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        rail.addView(navigationItem("⚙", "Settings", "settings", activeSection.equals("settings"),
-                        compact, this::renderSettings),
-                new LinearLayout.LayoutParams(-1, dp(compact ? 52 : 48)));
-        return rail;
-    }
-
-    private View navigationItem(String iconGlyph, String label, String key, boolean selected,
-                               boolean compact, Runnable action) {
-        LinearLayout item = horizontal();
-        item.setGravity(compact ? Gravity.CENTER : Gravity.CENTER_VERTICAL);
-        item.setPadding(dp(compact ? 0 : 10), 0, dp(compact ? 0 : 8), 0);
-        item.setFocusable(true);
-        item.setFocusableInTouchMode(true);
-        item.setClickable(true);
-        item.setContentDescription(label);
-        item.setTag("nav-" + key);
-        item.setBackground(rounded(selected ? Color.rgb(45, 31, 35) : Color.TRANSPARENT,
-                14, selected ? dp(1) : 0, selected ? Color.rgb(111, 57, 63) : Color.TRANSPARENT));
-
-        TextView icon = text(iconGlyph, 20, selected ? RED : MUTED, true);
-        icon.setGravity(Gravity.CENTER);
-        item.addView(icon, new LinearLayout.LayoutParams(dp(38), dp(42)));
-        if (!compact) {
-            TextView title = text(label, 14, selected ? TEXT : MUTED, selected);
-            LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -1, 1f);
-            titleParams.setMargins(dp(8), 0, 0, 0);
-            item.addView(title, titleParams);
-        } else {
-            item.setTooltipText(label);
-        }
-        item.setOnFocusChangeListener((view, hasFocus) -> {
-            int fill = selected ? Color.rgb(45, 31, 35)
-                    : (hasFocus ? SURFACE_FOCUS : Color.TRANSPARENT);
-            int stroke = selected || hasFocus ? dp(1) : 0;
-            int border = hasFocus ? Color.WHITE : (selected ? Color.rgb(111, 57, 63) : Color.TRANSPARENT);
-            view.setBackground(rounded(fill, 14, stroke, border));
-            icon.setTextColor(hasFocus || selected ? RED : MUTED);
-            view.animate().scaleX(hasFocus ? 1.025f : 1f)
-                    .scaleY(hasFocus ? 1.025f : 1f).setDuration(110).start();
-        });
-        item.setOnClickListener(view -> {
-            if (action != null) action.run();
-        });
-        return item;
+    private void showNavigationMenu() {
+        String[] items = {"Home", "Search", "Subscriptions", "Watch later", "Playlists", "Settings"};
+        new AlertDialog.Builder(this)
+                .setTitle("Youtv navigation")
+                .setItems(items, (dialog, index) -> {
+                    if (index == 0) showHomeFeed();
+                    else if (index == 1) openSearch();
+                    else if (index == 2) loadSubscriptions();
+                    else if (index == 3) renderWatchLater();
+                    else if (index == 4) openAccountPlaylists();
+                    else if (index == 5) renderSettings();
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private String currentFocusTag() {
@@ -595,33 +583,33 @@ public final class MainActivity extends Activity {
         return tag instanceof String ? (String) tag : null;
     }
 
-    private void focusBrowseItem(LinearLayout root, String section) {
-        focusBrowseItem(root, section, null);
-    }
-
-    private void focusBrowseItem(LinearLayout root, String section, String preferredTag) {
-        if (root == null || section == null) return;
+    private void focusBrowseItem(LinearLayout root, String preferredTag) {
+        if (root == null) return;
         if (preferredTag != null && preferredTag.startsWith("nav-")
-                && !preferredTag.equals("nav-" + section)) {
+                && !preferredTag.equals("nav-menu")) {
             preferredTag = null;
         }
         String focusTag = preferredTag;
         mainHandler.post(() -> {
             if (!root.isAttachedToWindow()) return;
             View item = focusTag == null ? null : root.findViewWithTag(focusTag);
-            if (item == null) item = root.findViewWithTag("nav-" + section);
+            if (item == null) item = root.findViewWithTag("nav-menu");
             if (item != null) item.requestFocus();
         });
     }
 
-    private void setBrowseRightTarget(LinearLayout root, String section, String... targetTags) {
-        View navigationItem = root.findViewWithTag("nav-" + section);
-        if (navigationItem == null) return;
+    private void setMenuContentTarget(LinearLayout root, String... targetTags) {
+        View navigationButton = root.findViewWithTag("nav-menu");
+        if (navigationButton == null) return;
+        if (navigationButton.getId() == View.NO_ID) {
+            navigationButton.setId(View.generateViewId());
+        }
         for (String tag : targetTags) {
             View target = root.findViewWithTag(tag);
             if (target == null || !target.isFocusable()) continue;
             if (target.getId() == View.NO_ID) target.setId(View.generateViewId());
-            navigationItem.setNextFocusRightId(target.getId());
+            navigationButton.setNextFocusDownId(target.getId());
+            target.setNextFocusUpId(navigationButton.getId());
             return;
         }
     }
@@ -808,22 +796,14 @@ public final class MainActivity extends Activity {
             heading.addView(text(String.valueOf(shelfVideos.size()), 12, MUTED, true));
             content.addView(heading, margins(-1, -2, 0, 0, 0, 5));
         }
-        HorizontalScrollView shelfScroll = new HorizontalScrollView(this);
-        shelfScroll.setHorizontalScrollBarEnabled(false);
-        shelfScroll.setClipToPadding(false);
-        shelfScroll.setClipChildren(false);
-        LinearLayout shelf = horizontal();
-        shelf.setGravity(Gravity.TOP);
-        shelf.setClipChildren(false);
-        shelf.setPadding(0, dp(5), dp(8), dp(14));
-        shelfScroll.addView(shelf, new HorizontalScrollView.LayoutParams(-2, -2));
-        for (YouTubeApi.Video video : shelfVideos) addShelfVideoCard(shelf, video);
-        content.addView(shelfScroll, margins(-1, -2, 0, 0, 0, 12));
+        LinearLayout videoList = vertical();
+        videoList.setClipChildren(false);
+        videoList.setPadding(0, dp(5), 0, dp(4));
+        for (YouTubeApi.Video video : shelfVideos) addShelfVideoCard(videoList, video);
+        content.addView(videoList, margins(-1, -2, 0, 0, 0, 12));
     }
 
-    private void addShelfVideoCard(LinearLayout shelf, YouTubeApi.Video video) {
-        int cardWidth = getResources().getConfiguration().screenWidthDp < 760 ? 286 : 316;
-        int actionWidth = cardWidth < 300 ? 80 : 88;
+    private void addShelfVideoCard(LinearLayout videoList, YouTubeApi.Video video) {
         LinearLayout card = vertical();
         card.setTag("video-card:" + video.id);
         card.setFocusable(true);
@@ -835,11 +815,11 @@ public final class MainActivity extends Activity {
         card.setOnFocusChangeListener((view, hasFocus) -> {
             view.setBackground(rounded(hasFocus ? SURFACE_FOCUS : SURFACE, 18,
                     hasFocus ? dp(2) : dp(1), hasFocus ? RED : OUTLINE));
-            view.animate().scaleX(hasFocus ? 1.025f : 1f).scaleY(hasFocus ? 1.025f : 1f)
+            view.animate().scaleX(hasFocus ? 1.01f : 1f).scaleY(hasFocus ? 1.01f : 1f)
                     .setDuration(110).start();
         });
 
-        FrameLayout thumbnailFrame = new FrameLayout(this);
+        AspectRatioFrameLayout thumbnailFrame = new AspectRatioFrameLayout(this);
         thumbnailFrame.setBackground(rounded(SURFACE_ALT, 13, 0, Color.TRANSPARENT));
         thumbnailFrame.setClipToOutline(true);
         ImageView thumbnail = new ImageView(this);
@@ -857,8 +837,7 @@ public final class MainActivity extends Activity {
             durationParams.setMargins(0, 0, dp(7), dp(7));
             thumbnailFrame.addView(durationTag, durationParams);
         }
-        int innerWidth = cardWidth - 16;
-        card.addView(thumbnailFrame, new LinearLayout.LayoutParams(dp(innerWidth), dp(innerWidth * 9 / 16)));
+        card.addView(thumbnailFrame, new LinearLayout.LayoutParams(-1, -2));
 
         TextView name = text(video.title, 15, TEXT, true);
         name.setMaxLines(2);
@@ -884,13 +863,15 @@ public final class MainActivity extends Activity {
         actions.setGravity(Gravity.CENTER_VERTICAL);
         actions.setClipChildren(false);
         TextView details = shelfActionButton("Details", "Details for " + video.title,
-                SURFACE_ALT, actionWidth, () -> showVideoDetails(video));
-        actions.addView(details, new LinearLayout.LayoutParams(dp(actionWidth), dp(36)));
+                SURFACE_ALT, () -> showVideoDetails(video));
+        LinearLayout.LayoutParams detailsParams = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        detailsParams.setMargins(0, 0, dp(6), 0);
+        actions.addView(details, detailsParams);
         boolean alreadySaved = watchLaterVideoIds.contains(video.id);
         TextView save = shelfActionButton(alreadySaved ? "Saved ✓" : "Save",
                 alreadySaved ? "Remove " + video.title + " from Watch Later"
                         : "Save " + video.title + " to Watch Later",
-                SURFACE_ALT, actionWidth, () -> { });
+                SURFACE_ALT, () -> { });
         save.setTag("watch-later-toggle:" + video.id);
         save.setOnClickListener(view -> {
             boolean saved = toggleWatchLater(video);
@@ -899,28 +880,26 @@ public final class MainActivity extends Activity {
                     : "Save " + video.title + " to Watch Later");
             if (!saved && screen == Screen.WATCH_LATER) renderWatchLater();
         });
-        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(actionWidth), dp(36));
-        actionParams.setMargins(dp(4), 0, dp(4), 0);
-        actions.addView(save, actionParams);
+        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        saveParams.setMargins(0, 0, dp(6), 0);
+        actions.addView(save, saveParams);
         boolean inAccountPlaylist = screen == Screen.PLAYLIST_ITEMS && selectedPlaylistIsAccountOwned;
         TextView playlist = shelfActionButton(inAccountPlaylist ? "Remove" : "List",
                 inAccountPlaylist ? "Remove " + video.title + " from this playlist"
                         : "Add " + video.title + " to a YouTube playlist",
-                SURFACE_ALT, actionWidth, () -> { });
+                SURFACE_ALT, () -> { });
         playlist.setOnClickListener(view -> {
             if (inAccountPlaylist) removeVideoFromPlaylist(video);
             else openPlaylistPicker(video);
         });
-        LinearLayout.LayoutParams playlistParams = new LinearLayout.LayoutParams(dp(actionWidth), dp(36));
-        playlistParams.setMargins(dp(4), 0, 0, 0);
-        actions.addView(playlist, playlistParams);
+        actions.addView(playlist, new LinearLayout.LayoutParams(0, dp(36), 1f));
         card.addView(actions, new LinearLayout.LayoutParams(-1, dp(38)));
         card.setOnClickListener(view -> playVideo(video));
-        shelf.addView(card, margins(dp(cardWidth), -2, 0, 0, 10, 0));
+        videoList.addView(card, margins(-1, -2, 4, 0, 4, 12));
     }
 
     private TextView shelfActionButton(String label, String description, int color,
-                                       int width, Runnable action) {
+                                       Runnable action) {
         TextView view = button(label, color, action);
         view.setTextSize(11);
         view.setPadding(dp(3), dp(5), dp(3), dp(5));
@@ -1211,7 +1190,7 @@ public final class MainActivity extends Activity {
         String previousFocusTag = currentFocusTag();
         screen = Screen.WATCH_LATER;
         notice = "";
-        BrowsePage page = browsePage("watch-later");
+        BrowsePage page = browsePage();
         LinearLayout root = page.root;
         LinearLayout body = page.body;
         LinearLayout header = horizontal();
@@ -1239,9 +1218,9 @@ public final class MainActivity extends Activity {
         body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
         if (!watchLaterVideos.isEmpty()) {
-            setBrowseRightTarget(root, "watch-later", "video-card:" + watchLaterVideos.get(0).id);
+            setMenuContentTarget(root, "video-card:" + watchLaterVideos.get(0).id);
         }
-        focusBrowseItem(root, "watch-later", previousFocusTag);
+        focusBrowseItem(root, previousFocusTag);
     }
 
     private void openAccountPlaylists() {
@@ -1338,7 +1317,7 @@ public final class MainActivity extends Activity {
     private void renderAccountPlaylists() {
         String previousFocusTag = currentFocusTag();
         screen = Screen.PLAYLISTS;
-        BrowsePage page = browsePage("playlists");
+        BrowsePage page = browsePage();
         LinearLayout root = page.root;
         LinearLayout body = page.body;
         LinearLayout header = horizontal();
@@ -1410,13 +1389,13 @@ public final class MainActivity extends Activity {
         }
         setContentView(root);
         if (!accountPlaylists.isEmpty()) {
-            setBrowseRightTarget(root, "playlists",
+            setMenuContentTarget(root,
                     "playlist-card:" + accountPlaylists.get(0).id, "playlists-refresh");
         } else {
-            setBrowseRightTarget(root, "playlists", "playlist-create",
+            setMenuContentTarget(root, "playlist-create",
                     "playlist-enable-editing", "playlists-refresh");
         }
-        focusBrowseItem(root, "playlists", previousFocusTag);
+        focusBrowseItem(root, previousFocusTag);
     }
 
     private void addPlaylistRow(LinearLayout content, YouTubeApi.Playlist playlist, boolean picker) {
@@ -1553,7 +1532,7 @@ public final class MainActivity extends Activity {
             renderAccountPlaylists();
             return;
         }
-        BrowsePage page = browsePage("playlists");
+        BrowsePage page = browsePage();
         LinearLayout root = page.root;
         LinearLayout body = page.body;
         LinearLayout header = horizontal();
@@ -1610,13 +1589,13 @@ public final class MainActivity extends Activity {
         }
         setContentView(root);
         if (!selectedPlaylistVideos.isEmpty()) {
-            setBrowseRightTarget(root, "playlists",
+            setMenuContentTarget(root,
                     "video-card:" + selectedPlaylistVideos.get(0).id, "playlist-items-refresh");
         } else {
-            setBrowseRightTarget(root, "playlists", "playlist-items-refresh",
+            setMenuContentTarget(root, "playlist-items-refresh",
                     "playlist-items-back");
         }
-        focusBrowseItem(root, "playlists", previousFocusTag);
+        focusBrowseItem(root, previousFocusTag);
     }
 
     private void openPlaylistPicker(YouTubeApi.Video video) {
@@ -1641,7 +1620,7 @@ public final class MainActivity extends Activity {
     private void renderPlaylistPicker() {
         String previousFocusTag = currentFocusTag();
         screen = Screen.PLAYLIST_PICKER;
-        BrowsePage page = browsePage("playlists");
+        BrowsePage page = browsePage();
         LinearLayout root = page.root;
         LinearLayout body = page.body;
         LinearLayout header = horizontal();
@@ -1707,13 +1686,13 @@ public final class MainActivity extends Activity {
         }
         setContentView(root);
         if (!accountPlaylists.isEmpty()) {
-            setBrowseRightTarget(root, "playlists",
+            setMenuContentTarget(root,
                     "playlist-card:" + accountPlaylists.get(0).id, "playlist-picker-create");
         } else {
-            setBrowseRightTarget(root, "playlists", "playlist-picker-create",
+            setMenuContentTarget(root, "playlist-picker-create",
                     "playlist-picker-back");
         }
-        focusBrowseItem(root, "playlists", previousFocusTag);
+        focusBrowseItem(root, previousFocusTag);
     }
 
     private void returnFromPlaylistPicker() {
@@ -1737,7 +1716,7 @@ public final class MainActivity extends Activity {
 
     private void renderCreatePlaylist() {
         screen = Screen.PLAYLIST_CREATE;
-        BrowsePage page = browsePage("playlists");
+        BrowsePage page = browsePage();
         LinearLayout root = page.root;
         LinearLayout body = page.body;
         LinearLayout header = horizontal();
@@ -1779,7 +1758,7 @@ public final class MainActivity extends Activity {
             createAccountPlaylist();
         }), margins(dp(220), dp(50), 0, 14, 0, 8));
         setContentView(root);
-        setBrowseRightTarget(root, "playlists", "playlist-create-title", "playlist-create-back");
+        setMenuContentTarget(root, "playlist-create-title", "playlist-create-back");
         if (!playlistMutationLoading) input.requestFocus();
     }
 
@@ -2046,7 +2025,7 @@ public final class MainActivity extends Activity {
     private void renderSettings(String message) {
         String previousFocusTag = currentFocusTag();
         screen = Screen.SETTINGS;
-        BrowsePage page = browsePage("settings");
+        BrowsePage page = browsePage();
         LinearLayout root = page.root;
         LinearLayout body = page.body;
         LinearLayout header = horizontal();
@@ -2118,9 +2097,9 @@ public final class MainActivity extends Activity {
         settingsMessage.setLineSpacing(dp(2), 1f);
         content.addView(settingsMessage, margins(-1, -2, 0, 8, 0, 12));
         setContentView(root);
-        setBrowseRightTarget(root, "settings", "settings-import", "settings-sign-in",
+        setMenuContentTarget(root, "settings-import", "settings-sign-in",
                 "settings-enable-writing", "settings-sign-out", "settings-back");
-        focusBrowseItem(root, "settings", previousFocusTag);
+        focusBrowseItem(root, previousFocusTag);
     }
 
     private void chooseCredentialsJson() {
@@ -3023,6 +3002,7 @@ public final class MainActivity extends Activity {
         playerTitleParams.setMargins(dp(16), 0, 0, 0);
         playerBar.addView(title, playerTitleParams);
         playerRoot.addView(playerBar, new LinearLayout.LayoutParams(-1, dp(64)));
+        playerBar.setVisibility(View.GONE);
 
         videoSlot = new FrameLayout(this);
         videoSlot.setBackgroundColor(Color.BLACK);
@@ -3067,11 +3047,7 @@ public final class MainActivity extends Activity {
                 playerBar.setVisibility(View.GONE);
                 videoSlot.removeAllViews();
                 videoSlot.addView(view, new FrameLayout.LayoutParams(-1, -1));
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-                getWindow().getDecorView().setSystemUiVisibility(
-                        View.SYSTEM_UI_FLAG_FULLSCREEN
-                                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                enterPlaybackFullscreen();
             }
 
             @Override
@@ -3080,18 +3056,130 @@ public final class MainActivity extends Activity {
             }
         });
         videoSlot.addView(activeWebView, new FrameLayout.LayoutParams(-1, -1));
+        playerSettingsButton = button("⚙", SURFACE_ALT, this::showVideoSettings);
+        playerSettingsButton.setTextSize(22);
+        playerSettingsButton.setContentDescription("Video settings");
+        playerSettingsButton.setTag("player-settings");
+        addPlayerSettingsButton();
         setContentView(playerRoot);
+        activeWebView.requestFocus(View.FOCUS_DOWN);
+        enterPlaybackFullscreen();
         String html = "<!doctype html><html><head>"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                 + "<meta name=\"referrer\" content=\"strict-origin-when-cross-origin\">"
-                + "<style>html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden}iframe{border:0}</style>"
-                + "</head><body><iframe title=\"YouTube video player\" width=\"100%\" height=\"100%\" "
+                + "<style>html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden}"
+                + "iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style>"
+                + "</head><body><iframe id=\"yt-player\" title=\"YouTube video player\" "
                 + "src=\"https://www.youtube-nocookie.com/embed/" + video.id
-                + "?autoplay=1&amp;controls=1&amp;playsinline=1&amp;rel=0\" "
+                + "?autoplay=1&amp;controls=1&amp;enablejsapi=1&amp;fs=1&amp;playsinline=0&amp;rel=0"
+                + "&amp;origin=https%3A%2F%2Fwww.youtube-nocookie.com\" "
                 + "allow=\"accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen\" "
-                + "referrerpolicy=\"strict-origin-when-cross-origin\" allowfullscreen></iframe></body></html>";
+                + "referrerpolicy=\"strict-origin-when-cross-origin\" allowfullscreen></iframe>"
+                + "<script>"
+                + "var youtvPlayer=null,youtvPendingCommands=[];"
+                + "function onYouTubeIframeAPIReady(){try{youtvPlayer=new YT.Player('yt-player',{"
+                + "events:{onReady:function(){var q=youtvPendingCommands.splice(0);"
+                + "for(var i=0;i<q.length;i++)window.youtvRun(q[i]);}}});}catch(e){}}"
+                + "window.youtvRun=function(c){if(!youtvPlayer||!youtvPlayer.getPlayerState){"
+                + "youtvPendingCommands.push(c);return;}"
+                + "if(c.type==='toggle'){if(youtvPlayer.getPlayerState()===1)youtvPlayer.pauseVideo();"
+                + "else youtvPlayer.playVideo();}"
+                + "else if(c.type==='pause'){youtvPlayer.pauseVideo();}"
+                + "else if(c.type==='play'){youtvPlayer.playVideo();}"
+                + "else if(c.type==='seek'){var p=youtvPlayer.getCurrentTime()||0;"
+                + "var d=youtvPlayer.getDuration()||p+c.seconds;"
+                + "youtvPlayer.seekTo(Math.max(0,Math.min(d,p+c.seconds)),true);}"
+                + "else if(c.type==='quality'){youtvPlayer.setPlaybackQuality(c.value);}"
+                + "else if(c.type==='rate'){youtvPlayer.setPlaybackRate(c.value);}};"
+                + "window.youtvSeek=function(s){window.youtvRun({type:'seek',seconds:s});};"
+                + "window.youtvToggle=function(){window.youtvRun({type:'toggle'});};"
+                + "window.youtvPause=function(){window.youtvRun({type:'pause'});};"
+                + "window.youtvPlay=function(){window.youtvRun({type:'play'});};"
+                + "window.youtvSetQuality=function(q){window.youtvRun({type:'quality',value:q});};"
+                + "window.youtvSetRate=function(r){window.youtvRun({type:'rate',value:r});};"
+                + "</script><script src=\"https://www.youtube.com/iframe_api\"></script>"
+                + "</body></html>";
         activeWebView.loadDataWithBaseURL("https://www.youtube-nocookie.com/", html,
                 "text/html", "UTF-8", null);
+    }
+
+    private void addPlayerSettingsButton() {
+        if (videoSlot == null || playerSettingsButton == null
+                || playerSettingsButton.getParent() != null) return;
+        FrameLayout.LayoutParams settingsParams = new FrameLayout.LayoutParams(dp(54), dp(54),
+                Gravity.TOP | Gravity.END);
+        settingsParams.setMargins(0, dp(18), dp(18), 0);
+        videoSlot.addView(playerSettingsButton, settingsParams);
+    }
+
+    private void enterPlaybackFullscreen() {
+        if (playerBar != null) playerBar.setVisibility(View.GONE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    }
+
+    private void exitPlaybackFullscreen() {
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().getDecorView().setSystemUiVisibility(0);
+    }
+
+    private void seekPlayback(int seconds) {
+        runPlayerJavascript("window.youtvSeek && window.youtvSeek(" + seconds + ");");
+    }
+
+    private void togglePlayback() {
+        runPlayerJavascript("window.youtvToggle && window.youtvToggle();");
+    }
+
+    private void setPlaybackPaused(boolean paused) {
+        runPlayerJavascript(paused
+                ? "window.youtvPause && window.youtvPause();"
+                : "window.youtvPlay && window.youtvPlay();");
+    }
+
+    private void runPlayerJavascript(String script) {
+        if (activeWebView != null) activeWebView.evaluateJavascript(script, null);
+    }
+
+    private void showVideoSettings() {
+        if (screen != Screen.PLAYER || activeWebView == null) return;
+        String[] settings = {"Playback quality", "Playback speed"};
+        new AlertDialog.Builder(this)
+                .setTitle("Video settings")
+                .setItems(settings, (dialog, index) -> {
+                    if (index == 0) showPlaybackQualityOptions();
+                    else showPlaybackSpeedOptions();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showPlaybackQualityOptions() {
+        String[] labels = {"Auto", "144p", "240p", "360p", "480p", "720p HD",
+                "1080p HD", "1440p", "2160p"};
+        String[] values = {"default", "tiny", "small", "medium", "large", "hd720",
+                "hd1080", "hd1440", "hd2160"};
+        new AlertDialog.Builder(this)
+                .setTitle("Playback quality")
+                .setItems(labels, (dialog, index) -> runPlayerJavascript(
+                        "window.youtvSetQuality && window.youtvSetQuality('" + values[index] + "');"))
+                .setNegativeButton("Back", (dialog, which) -> showVideoSettings())
+                .show();
+    }
+
+    private void showPlaybackSpeedOptions() {
+        String[] labels = {"0.25×", "0.5×", "0.75×", "Normal (1×)",
+                "1.25×", "1.5×", "1.75×", "2×"};
+        float[] values = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f};
+        new AlertDialog.Builder(this)
+                .setTitle("Playback speed")
+                .setItems(labels, (dialog, index) -> runPlayerJavascript(
+                        "window.youtvSetRate && window.youtvSetRate(" + values[index] + ");"))
+                .setNegativeButton("Back", (dialog, which) -> showVideoSettings())
+                .show();
     }
 
     private void hideCustomView() {
@@ -3102,19 +3190,22 @@ public final class MainActivity extends Activity {
         if (customView == null) return;
         if (videoSlot != null) {
             videoSlot.removeAllViews();
-            if (activeWebView != null) videoSlot.addView(activeWebView, new FrameLayout.LayoutParams(-1, -1));
+            if (activeWebView != null) {
+                videoSlot.addView(activeWebView, new FrameLayout.LayoutParams(-1, -1));
+            }
+            addPlayerSettingsButton();
         }
         customView = null;
         WebChromeClient.CustomViewCallback callback = customViewCallback;
         customViewCallback = null;
-        if (playerBar != null) playerBar.setVisibility(View.VISIBLE);
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        getWindow().getDecorView().setSystemUiVisibility(0);
+        if (screen == Screen.PLAYER) enterPlaybackFullscreen();
+        else exitPlaybackFullscreen();
         if (notifyPage && callback != null) callback.onCustomViewHidden();
     }
 
     private void returnToHome(String message) {
         if (customView != null) hideCustomView();
+        exitPlaybackFullscreen();
         destroyPlayer();
         notice = message;
         if (screenBeforePlayer == Screen.WATCH_LATER) renderWatchLater();
@@ -3137,6 +3228,7 @@ public final class MainActivity extends Activity {
         playerRoot = null;
         playerBar = null;
         videoSlot = null;
+        playerSettingsButton = null;
         customView = null;
         customViewCallback = null;
     }
