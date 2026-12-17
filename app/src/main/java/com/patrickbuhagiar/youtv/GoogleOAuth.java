@@ -23,7 +23,7 @@ final class GoogleOAuth {
     private static final String DEVICE_CODE_URL = "https://oauth2.googleapis.com/device/code";
     private static final String TOKEN_URL = "https://oauth2.googleapis.com/token";
     static final String SCOPE_YOUTUBE_READONLY = "https://www.googleapis.com/auth/youtube.readonly";
-    static final String SCOPE_YOUTUBE_PLAYLIST_MANAGEMENT =
+    static final String SCOPE_YOUTUBE_WRITE =
             "https://www.googleapis.com/auth/youtube.force-ssl";
 
     private GoogleOAuth() { }
@@ -32,12 +32,12 @@ final class GoogleOAuth {
         return requestDeviceCode(clientId, false);
     }
 
-    static DeviceCode requestDeviceCode(String clientId, boolean playlistManagement)
+    static DeviceCode requestDeviceCode(String clientId, boolean writeAccess)
             throws IOException, JSONException {
         Map<String, String> values = new LinkedHashMap<>();
         values.put("client_id", clientId);
-        values.put("scope", playlistManagement
-                ? SCOPE_YOUTUBE_PLAYLIST_MANAGEMENT : SCOPE_YOUTUBE_READONLY);
+        values.put("scope", writeAccess
+                ? SCOPE_YOUTUBE_WRITE : SCOPE_YOUTUBE_READONLY);
         JSONObject response = postForm(DEVICE_CODE_URL, values);
         String deviceCode = response.optString("device_code", "");
         String userCode = response.optString("user_code", "");

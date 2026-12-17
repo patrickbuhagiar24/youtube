@@ -1,6 +1,7 @@
 package com.patrickbuhagiar.youtv;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -34,8 +35,10 @@ import android.widget.Toast;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -46,18 +49,25 @@ import android.util.LruCache;
 
 /** Remote-friendly YouTube search, subscription uploads, local Watch Later, and playback. */
 public final class MainActivity extends Activity {
-    private static final int BG = Color.rgb(9, 11, 16);
-    private static final int SURFACE = Color.rgb(22, 26, 35);
-    private static final int SURFACE_FOCUS = Color.rgb(35, 41, 53);
-    private static final int TEXT = Color.rgb(246, 247, 250);
-    private static final int MUTED = Color.rgb(166, 175, 190);
-    private static final int RED = Color.rgb(255, 79, 72);
+    private static final int BG = Color.rgb(10, 12, 16);
+    private static final int BG_TOP = Color.rgb(18, 23, 32);
+    private static final int SURFACE = Color.rgb(24, 29, 38);
+    private static final int SURFACE_ALT = Color.rgb(33, 39, 50);
+    private static final int SURFACE_FOCUS = Color.rgb(44, 52, 66);
+    private static final int OUTLINE = Color.rgb(54, 63, 78);
+    private static final int TEXT = Color.rgb(247, 248, 250);
+    private static final int MUTED = Color.rgb(162, 173, 190);
+    private static final int RED = Color.rgb(255, 78, 68);
     private static final int GOLD = Color.rgb(255, 207, 111);
     private static final int REQUEST_IMPORT_CREDENTIALS_JSON = 1001;
 
     private enum Screen {
         HOME, WATCH_LATER, PLAYLISTS, PLAYLIST_ITEMS, PLAYLIST_PICKER,
         PLAYLIST_CREATE, SETTINGS, AUTHORIZATION, PLAYER
+    }
+
+    private enum SearchMode {
+        VIDEOS, CHANNELS, PLAYLISTS
     }
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -73,17 +83,25 @@ public final class MainActivity extends Activity {
     private Screen screen = Screen.HOME;
     private Screen screenBeforePlayer = Screen.HOME;
     private Screen screenBeforePlaylistPicker = Screen.HOME;
+    private Screen screenBeforePlaylistItems = Screen.PLAYLISTS;
     private Screen screenBeforePlaylistCreate = Screen.PLAYLISTS;
     private Screen screenBeforeAuthorization = Screen.SETTINGS;
     private Runnable playlistAuthorizationAction;
-    private boolean authorizationUsesPlaylistScope;
+    private boolean authorizationUsesWriteScope;
     private String notice = "";
     private String lastQuery = "";
+    private SearchMode searchMode = SearchMode.VIDEOS;
     private boolean loading;
     private boolean showingSubscriptions;
     private long dataRequestId;
+    private long subscriptionMutationRequestId;
+    private boolean subscriptionMutationLoading;
     private List<YouTubeApi.Video> videos = new ArrayList<>();
     private List<YouTubeApi.Channel> channels = new ArrayList<>();
+    private String subscriptionListNextPageToken = "";
+    private boolean subscriptionListLoadingMore;
+    private List<YouTubeApi.Channel> searchChannels = new ArrayList<>();
+    private List<YouTubeApi.Playlist> searchPlaylists = new ArrayList<>();
     private List<YouTubeApi.Video> latestSubscriptionVideos = new ArrayList<>();
     private String subscriptionFeedNextPageToken = "";
     private long subscriptionFeedLastUpdatedMs;
@@ -103,6 +121,7 @@ public final class MainActivity extends Activity {
     private String accountPlaylistsError = "";
     private long accountPlaylistsRequestId;
     private YouTubeApi.Playlist selectedPlaylist;
+    private boolean selectedPlaylistIsAccountOwned;
     private List<YouTubeApi.Video> selectedPlaylistVideos = new ArrayList<>();
     private boolean selectedPlaylistLoaded;
     private boolean selectedPlaylistLoading;
@@ -175,6 +194,7 @@ public final class MainActivity extends Activity {
         accountPlaylistsRequestId++;
         selectedPlaylistRequestId++;
         playlistMutationRequestId++;
+        subscriptionMutationRequestId++;
         destroyPlayer();
         ioExecutor.shutdownNow();
         super.onDestroy();
@@ -230,8 +250,11 @@ public final class MainActivity extends Activity {
                         || !previousClientSecret.equals(importedCredentials.clientSecret);
                 if (oauthClientChanged) {
                     authCancelled.set(true);
+                    subscriptionMutationRequestId++;
+                    subscriptionMutationLoading = false;
                     TokenStore.clear(MainActivity.this);
-                    AppPreferences.setPlaylistScopeGranted(MainActivity.this, false);
+                    AppPreferences.setWriteScopeGranted(MainActivity.this, false);
+                    clearSubscriptionListState();
                     clearAccountPlaylistState();
                 }
                 clearSubscriptionFeedCache();
@@ -254,14 +277,14 @@ public final class MainActivity extends Activity {
         if (screen == Screen.AUTHORIZATION) {
             authCancelled.set(true);
             playlistAuthorizationAction = null;
-            authorizationUsesPlaylistScope = false;
+            authorizationUsesWriteScope = false;
             renderSettings("Sign-in cancelled.");
         } else if (screen == Screen.PLAYER) {
             returnToHome("Playback closed.");
         } else if (screen == Screen.PLAYLISTS) {
             renderHome();
         } else if (screen == Screen.PLAYLIST_ITEMS) {
-            renderAccountPlaylists();
+            renderPreviousPlaylistScreen(screenBeforePlaylistItems);
         } else if (screen == Screen.PLAYLIST_PICKER) {
             returnFromPlaylistPicker();
         } else if (screen == Screen.PLAYLIST_CREATE) {
@@ -279,24 +302,38 @@ public final class MainActivity extends Activity {
         LinearLayout root = pageRoot();
 
         LinearLayout header = horizontal();
-        TextView brand = text("YOUTV", 27, TEXT, true);
-        header.addView(brand, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView playMark = text("▶", 17, TEXT, true);
+        playMark.setGravity(Gravity.CENTER);
+        playMark.setBackground(rounded(RED, 14, 0, Color.TRANSPARENT));
+        header.addView(playMark, margins(dp(44), dp(44), 0, 0, 12, 0));
+        LinearLayout brandCopy = vertical();
+        brandCopy.addView(text("YOUTV", 24, TEXT, true));
+        TextView brandCaption = text("YOUR VIDEO LOUNGE", 9, MUTED, true);
+        brandCaption.setLetterSpacing(0.16f);
+        brandCopy.addView(brandCaption);
+        header.addView(brandCopy, new LinearLayout.LayoutParams(0, -2, 1f));
         if (!lastQuery.isEmpty() || showingSubscriptions) {
-            header.addView(taggedButton("Home", SURFACE, "home-nav", this::showHomeFeed),
-                    margins(dp(100), dp(48), 10, 0, 0, 0));
+            header.addView(taggedButton("Home", SURFACE_ALT, "home-nav", this::showHomeFeed),
+                    margins(dp(88), dp(44), 8, 0, 0, 0));
         }
-        header.addView(taggedButton("Watch later", SURFACE, "watch-later-nav", this::renderWatchLater),
-                margins(dp(138), dp(48), 10, 0, 0, 0));
+        header.addView(taggedButton("Watch later", SURFACE_ALT, "watch-later-nav", this::renderWatchLater),
+                margins(dp(122), dp(44), 8, 0, 0, 0));
         if (TokenStore.hasToken(this)) {
-            header.addView(taggedButton("My playlists", SURFACE, "account-playlists-nav",
-                    this::openAccountPlaylists), margins(dp(145), dp(48), 10, 0, 0, 0));
+            header.addView(taggedButton("Playlists", SURFACE_ALT, "account-playlists-nav",
+                    this::openAccountPlaylists), margins(dp(104), dp(44), 8, 0, 0, 0));
         }
-        header.addView(taggedButton("Settings", SURFACE, "settings-nav", this::renderSettings),
-                new LinearLayout.LayoutParams(dp(130), dp(48)));
-        root.addView(header, new LinearLayout.LayoutParams(-1, dp(52)));
+        header.addView(taggedButton("Settings", SURFACE_ALT, "settings-nav", this::renderSettings),
+                new LinearLayout.LayoutParams(dp(96), dp(44)));
+        root.addView(header, margins(-1, dp(50), 0, 0, 0, 18));
 
-        TextView tagline = text("A simple YouTube player for your TV", 17, MUTED, false);
-        root.addView(tagline, margins(-1, -2, 0, 2, 0, 18));
+        TextView tagline = text("DISCOVER", 12, RED, true);
+        tagline.setLetterSpacing(0.18f);
+        root.addView(tagline, margins(-1, -2, 0, 2, 0, 4));
+        root.addView(text("Find something worth watching.", 28, TEXT, true),
+                margins(-1, -2, 0, 0, 0, 4));
+        root.addView(text("Search videos, creators and playlists in one place.",
+                14, MUTED, false), margins(-1, -2, 0, 0, 0, 14));
 
         ScrollView scroll = new ScrollView(this);
         homeScrollView = scroll;
@@ -306,23 +343,24 @@ public final class MainActivity extends Activity {
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        TextView searchLabel = text("FIND SOMETHING TO WATCH", 13, MUTED, true);
-        searchLabel.setLetterSpacing(0.08f);
-        content.addView(searchLabel, margins(-1, -2, 0, 10, 0, 8));
+        TextView searchLabel = text("SEARCH YOUTUBE", 12, MUTED, true);
+        searchLabel.setLetterSpacing(0.12f);
+        content.addView(searchLabel, margins(-1, -2, 0, 0, 0, 8));
 
         LinearLayout searchRow = horizontal();
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
         searchField = new EditText(this);
         searchField.setSingleLine(true);
         searchField.setTag("home-search-field");
         searchField.setTextSize(17);
         searchField.setTextColor(TEXT);
         searchField.setHintTextColor(MUTED);
-        searchField.setHint("Search videos on YouTube");
+        searchField.setHint("Try a video, channel or playlist name");
         searchField.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         searchField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         searchField.setPadding(dp(16), dp(10), dp(16), dp(10));
-        searchField.setBackground(rounded(SURFACE, 12, 0, Color.TRANSPARENT));
+        searchField.setBackground(rounded(SURFACE_ALT, 15, dp(1), OUTLINE));
         searchField.setText(restoreHomeViewStateOnNextRender && pendingHomeSearchText != null
                 ? pendingHomeSearchText : lastQuery);
         searchField.setOnEditorActionListener((view, actionId, event) -> {
@@ -335,74 +373,114 @@ public final class MainActivity extends Activity {
             return false;
         });
         searchRow.addView(searchField, new LinearLayout.LayoutParams(0, dp(56), 1f));
-        searchRow.addView(taggedButton("Search", RED, "home-search-submit",
+        searchRow.addView(taggedButton("Search  →", RED, "home-search-submit",
                 () -> performSearch(searchField.getText().toString())),
-                margins(dp(126), dp(56), 10, 0, 0, 0));
-        content.addView(searchRow, margins(-1, -2, 0, 0, 0, 14));
+                margins(dp(136), dp(56), 10, 0, 0, 0));
+        content.addView(searchRow, margins(-1, -2, 0, 0, 0, 10));
+
+        LinearLayout searchModes = horizontal();
+        searchModes.setGravity(Gravity.CENTER_VERTICAL);
+        searchModes.addView(text("SEARCH IN", 10, MUTED, true),
+                margins(dp(78), dp(38), 0, 0, 8, 0));
+        searchModes.addView(searchModeChip("Videos", SearchMode.VIDEOS, "search-mode-videos"),
+                margins(dp(92), dp(38), 0, 0, 8, 0));
+        searchModes.addView(searchModeChip("Channels", SearchMode.CHANNELS, "search-mode-channels"),
+                margins(dp(104), dp(38), 0, 0, 8, 0));
+        searchModes.addView(searchModeChip("Playlists", SearchMode.PLAYLISTS, "search-mode-playlists"),
+                new LinearLayout.LayoutParams(dp(100), dp(38)));
+        content.addView(searchModes, margins(-1, -2, 0, 0, 0, 16));
 
         LinearLayout quickActions = horizontal();
         if (TokenStore.hasToken(this)) {
-            quickActions.addView(taggedButton("My subscriptions", SURFACE,
+            quickActions.addView(taggedButton("Subscriptions", SURFACE_ALT,
                     "home-subscriptions", this::loadSubscriptions),
-                    new LinearLayout.LayoutParams(dp(210), dp(48)));
-            quickActions.addView(taggedButton("My playlists", SURFACE,
+                    new LinearLayout.LayoutParams(dp(148), dp(42)));
+            quickActions.addView(taggedButton("My playlists", SURFACE_ALT,
                     "home-playlists", this::openAccountPlaylists),
-                    margins(dp(150), dp(48), 10, 0, 0, 0));
-            quickActions.addView(taggedButton("Google account connected", SURFACE,
-                    "home-account", this::renderSettings), margins(-2, dp(48), 10, 0, 0, 0));
+                    margins(dp(128), dp(42), 8, 0, 0, 0));
+            quickActions.addView(taggedButton("Google connected  ✓", SURFACE_ALT,
+                    "home-account", this::renderSettings), margins(dp(176), dp(42), 8, 0, 0, 0));
         } else {
-            quickActions.addView(taggedButton("Connect Google account", SURFACE,
+            quickActions.addView(taggedButton("Connect Google", RED,
                     "home-connect-account", this::renderSettings),
-                    new LinearLayout.LayoutParams(dp(230), dp(48)));
-            quickActions.addView(taggedButton("My subscriptions", SURFACE,
+                    new LinearLayout.LayoutParams(dp(148), dp(42)));
+            quickActions.addView(taggedButton("Subscriptions", SURFACE_ALT,
                     "home-subscriptions",
-                    () -> renderSettings("Connect your Google account first to load subscriptions.")),
-                    margins(dp(190), dp(48), 10, 0, 0, 0));
+                    () -> renderSettings("Connect your Google account to view and manage subscriptions.")),
+                    margins(dp(148), dp(42), 8, 0, 0, 0));
         }
-        content.addView(quickActions, margins(-1, -2, 0, 0, 0, 18));
+        content.addView(quickActions, margins(-1, -2, 0, 0, 0, 22));
 
         if (lastQuery.isEmpty() && !showingSubscriptions) {
             addLatestSubscriptionSection(content);
         }
 
         if (!notice.isEmpty()) {
-            TextView noticeView = text(notice, 15, GOLD, false);
-            noticeView.setPadding(dp(14), dp(12), dp(14), dp(12));
-            noticeView.setBackground(rounded(Color.rgb(42, 34, 23), 10, 0, Color.TRANSPARENT));
+            TextView noticeView = text(notice, 14, GOLD, false);
+            noticeView.setPadding(dp(16), dp(14), dp(16), dp(14));
+            noticeView.setBackground(rounded(Color.rgb(48, 40, 27), 14, dp(1),
+                    Color.rgb(92, 72, 44)));
             content.addView(noticeView, margins(-1, -2, 0, 0, 0, 18));
         }
 
         if (showingSubscriptions || !lastQuery.isEmpty() || latestSubscriptionVideos.isEmpty()) {
-            TextView section = text(showingSubscriptions ? "YOUR SUBSCRIPTIONS"
-                    : (lastQuery.isEmpty() ? "START WATCHING" : "SEARCH RESULTS"),
-                    13, MUTED, true);
-            section.setLetterSpacing(0.08f);
-            content.addView(section, margins(-1, -2, 0, 0, 0, 10));
+            String sectionTitle = showingSubscriptions ? "Your subscriptions"
+                    : (lastQuery.isEmpty() ? "Fresh from your channels"
+                    : (searchMode == SearchMode.VIDEOS ? "Video results"
+                    : searchMode == SearchMode.CHANNELS ? "Channel results" : "Playlist results"));
+            TextView section = text(sectionTitle, 21, TEXT, true);
+            content.addView(section, margins(-1, -2, 0, 2, 0, 10));
         }
 
         if (loading) {
-            content.addView(text("Loading…", 17, TEXT, false), margins(-1, -2, 0, 8, 0, 8));
+            content.addView(text("Searching YouTube…", 16, MUTED, false),
+                    margins(-1, -2, 0, 8, 0, 10));
         } else if (showingSubscriptions) {
             if (channels.isEmpty()) {
-                content.addView(text("No subscriptions were returned for this account.", 16, MUTED, false),
-                        margins(-1, -2, 0, 6, 0, 12));
+                content.addView(emptyState("No subscriptions yet",
+                        "Search for a channel and follow it to see new uploads here."),
+                        margins(-1, -2, 0, 4, 0, 12));
             } else {
                 for (YouTubeApi.Channel channel : channels) addChannelCard(content, channel);
+                if (!subscriptionListLoadingMore && !subscriptionListNextPageToken.isEmpty()) {
+                    content.addView(taggedButton("Load more channels", SURFACE_ALT,
+                                    "subscriptions-load-more", this::loadMoreSubscriptions),
+                            margins(dp(190), dp(44), 0, 8, 0, 12));
+                }
+                if (subscriptionListLoadingMore) {
+                    content.addView(text("Loading more channels…", 13, MUTED, false),
+                            margins(-1, -2, 0, 4, 0, 10));
+                }
             }
-        } else if (!videos.isEmpty()) {
-            for (YouTubeApi.Video video : videos) addVideoCard(content, video);
         } else if (lastQuery.isEmpty()) {
             if (latestSubscriptionVideos.isEmpty()) {
                 String prompt = TokenStore.hasToken(this)
                         ? (subscriptionFeedLoaded
-                                ? "Search above to find videos."
-                                : "Search above or choose a recent upload from your subscriptions.")
-                        : "Search for a video, or connect a Google account to browse your subscriptions.";
-                content.addView(text(prompt, 16, MUTED, false), margins(-1, -2, 0, 2, 0, 12));
+                                ? "Search above to explore videos, channels and playlists."
+                                : "Search above or browse recent uploads from your subscriptions.")
+                        : "Search YouTube, or connect a Google account to follow channels and browse playlists.";
+                content.addView(emptyState("Ready when you are", prompt),
+                        margins(-1, -2, 0, 4, 0, 12));
             }
+        } else if (searchMode == SearchMode.VIDEOS) {
+            if (videos.isEmpty()) {
+                content.addView(emptyState("No videos found", "Try another search phrase."),
+                        margins(-1, -2, 0, 4, 0, 12));
+            } else {
+                for (YouTubeApi.Video video : videos) addVideoCard(content, video);
+            }
+        } else if (searchMode == SearchMode.CHANNELS) {
+            if (searchChannels.isEmpty()) {
+                content.addView(emptyState("No channels found", "Try a channel name or handle."),
+                        margins(-1, -2, 0, 4, 0, 12));
+            } else {
+                for (YouTubeApi.Channel channel : searchChannels) addChannelCard(content, channel);
+            }
+        } else if (searchPlaylists.isEmpty()) {
+            content.addView(emptyState("No playlists found", "Try another search phrase."),
+                    margins(-1, -2, 0, 4, 0, 12));
         } else {
-            content.addView(text("No videos found. Try another search.", 16, MUTED, false),
-                    margins(-1, -2, 0, 2, 0, 12));
+            for (YouTubeApi.Playlist playlist : searchPlaylists) addPlaylistRow(content, playlist, false);
         }
 
         setContentView(root);
@@ -483,6 +561,19 @@ public final class MainActivity extends Activity {
         SubscriptionFeedStore.clear(this);
     }
 
+    private void clearSubscriptionListState() {
+        dataRequestId++;
+        loading = false;
+        showingSubscriptions = false;
+        channels.clear();
+        subscriptionListNextPageToken = "";
+        subscriptionListLoadingMore = false;
+        for (YouTubeApi.Channel channel : searchChannels) {
+            channel.subscriptionId = "";
+            channel.subscriptionStatusKnown = false;
+        }
+    }
+
     private void clearAccountPlaylistState() {
         accountPlaylistsRequestId++;
         selectedPlaylistRequestId++;
@@ -494,6 +585,7 @@ public final class MainActivity extends Activity {
         accountPlaylistsNextPageToken = "";
         accountPlaylistsError = "";
         selectedPlaylist = null;
+        selectedPlaylistIsAccountOwned = false;
         selectedPlaylistVideos.clear();
         selectedPlaylistLoaded = false;
         selectedPlaylistLoading = false;
@@ -801,7 +893,7 @@ public final class MainActivity extends Activity {
         TextView title = text("My YouTube playlists", 24, TEXT, true);
         title.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(title, new LinearLayout.LayoutParams(0, dp(48), 1f));
-        if (AppPreferences.playlistScopeGranted(this)) {
+        if (AppPreferences.writeScopeGranted(this)) {
             header.addView(taggedButton("Create playlist", SURFACE, "playlist-create",
                     this::showCreatePlaylist), new LinearLayout.LayoutParams(dp(170), dp(48)));
         } else {
@@ -826,7 +918,7 @@ public final class MainActivity extends Activity {
         actions.addView(taggedButton(accountPlaylistsLoading ? "Refreshing…" : "Refresh",
                         SURFACE, "playlists-refresh", () -> fetchAccountPlaylists(false)),
                 new LinearLayout.LayoutParams(dp(130), dp(42)));
-        if (!AppPreferences.playlistScopeGranted(this)) {
+        if (!AppPreferences.writeScopeGranted(this)) {
             TextView access = text("Viewing uses YouTube read-only access. Editing requires a separate Google consent.",
                     14, MUTED, false);
             access.setGravity(Gravity.CENTER_VERTICAL);
@@ -865,29 +957,58 @@ public final class MainActivity extends Activity {
 
     private void addPlaylistRow(LinearLayout content, YouTubeApi.Playlist playlist, boolean picker) {
         LinearLayout row = horizontal();
+        row.setTag("playlist-card:" + playlist.id);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(10), dp(12), dp(10));
-        row.setBackground(rounded(SURFACE, 12, 0, Color.TRANSPARENT));
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        row.setBackground(rounded(SURFACE, 18, dp(1), OUTLINE));
         row.setFocusable(true);
         row.setClickable(true);
-        row.setOnFocusChangeListener((view, hasFocus) ->
-                view.setBackground(rounded(hasFocus ? SURFACE_FOCUS : SURFACE, 12,
-                        hasFocus ? dp(2) : 0, hasFocus ? RED : Color.TRANSPARENT)));
+        row.setOnFocusChangeListener((view, hasFocus) -> {
+            view.setBackground(rounded(hasFocus ? SURFACE_FOCUS : SURFACE, 18,
+                    hasFocus ? dp(2) : dp(1), hasFocus ? RED : OUTLINE));
+            view.animate().scaleX(hasFocus ? 1.008f : 1f).scaleY(hasFocus ? 1.008f : 1f)
+                    .setDuration(110).start();
+        });
+
+        FrameLayout cover = new FrameLayout(this);
+        cover.setBackground(rounded(SURFACE_ALT, 12, 0, Color.TRANSPARENT));
+        cover.setClipToOutline(true);
+        ImageView image = new ImageView(this);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        cover.addView(image, new FrameLayout.LayoutParams(-1, -1));
+        if (!playlist.thumbnailUrl.isEmpty()) loadThumbnail(playlist.thumbnailUrl, image);
+        else {
+            TextView icon = text("▶", 18, RED, true);
+            icon.setGravity(Gravity.CENTER);
+            cover.addView(icon, new FrameLayout.LayoutParams(-1, -1));
+        }
+        row.addView(cover, new LinearLayout.LayoutParams(dp(92), dp(56)));
 
         LinearLayout details = vertical();
-        TextView name = text(playlist.title, 17, TEXT, true);
-        name.setMaxLines(2);
+        details.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = text(playlist.title, 16, TEXT, true);
+        name.setMaxLines(1);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         String privacy = playlist.privacyStatus == null || playlist.privacyStatus.isEmpty()
-                ? "" : " · " + playlist.privacyStatus;
+                ? "" : "  ·  " + playlist.privacyStatus;
         details.addView(name, margins(-1, -2, 0, 0, 0, 4));
-        details.addView(text(playlist.itemCount + " videos" + privacy, 13, MUTED, false),
-                new LinearLayout.LayoutParams(-1, -2));
-        row.addView(details, new LinearLayout.LayoutParams(0, -2, 1f));
+        details.addView(text(playlist.itemCount + " videos" + privacy
+                        + (playlist.channelTitle.isEmpty() ? "" : "  ·  " + playlist.channelTitle),
+                12, MUTED, false), margins(-1, -2, 0, 0, 0, 3));
+        if (!playlist.description.isEmpty()) {
+            TextView description = text(playlist.description, 11, MUTED, false);
+            description.setMaxLines(1);
+            description.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            details.addView(description, new LinearLayout.LayoutParams(-1, -2));
+        }
+        LinearLayout.LayoutParams detailsParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        detailsParams.setMargins(dp(14), 0, dp(12), 0);
+        row.addView(details, detailsParams);
         String actionLabel = picker ? "Add here" : "Open";
-        row.addView(button(actionLabel, SURFACE, () -> {
+        row.addView(button(actionLabel, SURFACE_ALT, () -> {
             if (picker) addVideoToPlaylist(playlistActionVideo, playlist);
             else openPlaylistItems(playlist);
-        }), margins(dp(120), dp(46), 10, 0, 0, 0));
+        }), new LinearLayout.LayoutParams(dp(104), dp(40)));
         row.setOnClickListener(view -> {
             if (picker) addVideoToPlaylist(playlistActionVideo, playlist);
             else openPlaylistItems(playlist);
@@ -896,7 +1017,11 @@ public final class MainActivity extends Activity {
     }
 
     private void openPlaylistItems(YouTubeApi.Playlist playlist) {
+        if (playlist == null) return;
+        screenBeforePlaylistItems = screen;
+        if (screen == Screen.HOME) captureHomeViewState();
         selectedPlaylist = playlist;
+        selectedPlaylistIsAccountOwned = findAccountPlaylist(playlist.id) != null;
         selectedPlaylistVideos.clear();
         selectedPlaylistNextPageToken = "";
         selectedPlaylistLoaded = false;
@@ -911,8 +1036,12 @@ public final class MainActivity extends Activity {
         if (append && selectedPlaylistNextPageToken.isEmpty()) return;
         String apiKey = AppPreferences.apiKey(this);
         String clientId = AppPreferences.clientId(this);
-        if (apiKey.isEmpty() || clientId.isEmpty() || !TokenStore.hasToken(this)) {
-            selectedPlaylistError = "Import credentials and connect a Google account to load this playlist.";
+        boolean requiresAccountAccess = selectedPlaylistIsAccountOwned;
+        if (apiKey.isEmpty() || (requiresAccountAccess
+                && (clientId.isEmpty() || !TokenStore.hasToken(this)))) {
+            selectedPlaylistError = requiresAccountAccess
+                    ? "Import credentials and connect your Google account to load this playlist."
+                    : "Import a YouTube API key in Settings to open this public playlist.";
             selectedPlaylistLoaded = true;
             renderPlaylistItems();
             return;
@@ -928,7 +1057,8 @@ public final class MainActivity extends Activity {
             YouTubeApi.PlaylistItemsPage result = null;
             String error = null;
             try {
-                String accessToken = GoogleOAuth.freshAccessToken(this, clientId);
+                String accessToken = requiresAccountAccess
+                        ? GoogleOAuth.freshAccessToken(this, clientId) : "";
                 result = YouTubeApi.playlistItems(apiKey, accessToken, selectedPlaylistId, pageToken);
             } catch (Exception exception) {
                 error = friendlyError(exception);
@@ -961,8 +1091,9 @@ public final class MainActivity extends Activity {
         }
         LinearLayout root = pageRoot();
         LinearLayout header = horizontal();
-        header.addView(taggedButton("Playlists", SURFACE, "playlist-items-back",
-                this::renderAccountPlaylists), new LinearLayout.LayoutParams(dp(130), dp(48)));
+        header.addView(taggedButton("← Back", SURFACE_ALT, "playlist-items-back",
+                () -> renderPreviousPlaylistScreen(screenBeforePlaylistItems)),
+                new LinearLayout.LayoutParams(dp(128), dp(44)));
         TextView title = text(selectedPlaylist.title, 23, TEXT, true);
         title.setGravity(Gravity.CENTER_VERTICAL);
         title.setMaxLines(1);
@@ -1056,7 +1187,7 @@ public final class MainActivity extends Activity {
         content.setPadding(0, dp(8), 0, dp(24));
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        if (!AppPreferences.playlistScopeGranted(this)) {
+        if (!AppPreferences.writeScopeGranted(this)) {
             content.addView(text("Selecting a playlist will ask Google for permission to manage YouTube playlists.",
                     14, MUTED, false), margins(-1, -2, 0, 0, 0, 10));
         }
@@ -1102,8 +1233,8 @@ public final class MainActivity extends Activity {
 
     private void showCreatePlaylist() {
         if (playlistMutationLoading) return;
-        if (!AppPreferences.playlistScopeGranted(this)) {
-            requestPlaylistManagement(this::showCreatePlaylist);
+        if (!AppPreferences.writeScopeGranted(this)) {
+            requestYouTubeWriteAccess(this::showCreatePlaylist);
             return;
         }
         screenBeforePlaylistCreate = screen;
@@ -1170,16 +1301,16 @@ public final class MainActivity extends Activity {
         else renderHome();
     }
 
-    private void requestPlaylistManagement(Runnable afterAuthorization) {
+    private void requestYouTubeWriteAccess(Runnable afterAuthorization) {
         if (!TokenStore.hasToken(this)) {
-            renderSettings("Connect a Google account before managing its playlists.");
+            renderSettings("Connect a Google account before subscribing or managing playlists.");
             return;
         }
         if (AppPreferences.apiKey(this).isEmpty() || AppPreferences.clientId(this).isEmpty()) {
-            renderSettings("Import the combined credentials JSON in Settings first.");
+            renderSettings("Import the combined credentials JSON before subscribing or managing playlists.");
             return;
         }
-        if (AppPreferences.playlistScopeGranted(this)) {
+        if (AppPreferences.writeScopeGranted(this)) {
             if (afterAuthorization != null) afterAuthorization.run();
         } else {
             startGoogleSignIn(true, afterAuthorization);
@@ -1187,7 +1318,7 @@ public final class MainActivity extends Activity {
     }
 
     private void enablePlaylistManagement() {
-        requestPlaylistManagement(() -> {
+        requestYouTubeWriteAccess(() -> {
             accountPlaylistsLoaded = false;
             accountPlaylistsError = "";
             screen = Screen.PLAYLISTS;
@@ -1197,7 +1328,7 @@ public final class MainActivity extends Activity {
 
     private void addVideoToPlaylist(YouTubeApi.Video video, YouTubeApi.Playlist playlist) {
         if (video == null || playlist == null) return;
-        requestPlaylistManagement(() -> submitAddVideoToPlaylist(video, playlist));
+        requestYouTubeWriteAccess(() -> submitAddVideoToPlaylist(video, playlist));
     }
 
     private void submitAddVideoToPlaylist(YouTubeApi.Video video, YouTubeApi.Playlist playlist) {
@@ -1245,8 +1376,8 @@ public final class MainActivity extends Activity {
     }
 
     private void createAccountPlaylist() {
-        if (!AppPreferences.playlistScopeGranted(this)) {
-            requestPlaylistManagement(this::createAccountPlaylist);
+        if (!AppPreferences.writeScopeGranted(this)) {
+            requestYouTubeWriteAccess(this::createAccountPlaylist);
             return;
         }
         String title = pendingPlaylistTitle == null ? "" : pendingPlaylistTitle.trim();
@@ -1311,8 +1442,9 @@ public final class MainActivity extends Activity {
     }
 
     private void removeVideoFromPlaylist(YouTubeApi.Video video) {
-        if (video == null || video.playlistItemId.isEmpty() || selectedPlaylist == null) return;
-        requestPlaylistManagement(() -> submitRemoveVideoFromPlaylist(video));
+        if (video == null || video.playlistItemId.isEmpty() || selectedPlaylist == null
+                || !selectedPlaylistIsAccountOwned) return;
+        requestYouTubeWriteAccess(() -> submitRemoveVideoFromPlaylist(video));
     }
 
     private void submitRemoveVideoFromPlaylist(YouTubeApi.Video video) {
@@ -1376,6 +1508,41 @@ public final class MainActivity extends Activity {
                 DateUtils.MINUTE_IN_MILLIS).toString();
     }
 
+    private String formatDuration(String isoDuration) {
+        if (isoDuration == null || isoDuration.isEmpty()) return "";
+        try {
+            long seconds = Math.max(0L, Duration.parse(isoDuration).getSeconds());
+            long hours = seconds / 3600L;
+            long minutes = (seconds % 3600L) / 60L;
+            long remaining = seconds % 60L;
+            return hours > 0L
+                    ? String.format(Locale.US, "%d:%02d:%02d", hours, minutes, remaining)
+                    : String.format(Locale.US, "%d:%02d", minutes, remaining);
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private String formatCount(long count) {
+        if (count >= 1_000_000_000L) return compactCount(count / 1_000_000_000.0) + "B";
+        if (count >= 1_000_000L) return compactCount(count / 1_000_000.0) + "M";
+        if (count >= 1_000L) return compactCount(count / 1_000.0) + "K";
+        return String.valueOf(Math.max(0L, count));
+    }
+
+    private String compactCount(double value) {
+        String formatted = String.format(Locale.US, "%.1f", value);
+        return formatted.endsWith(".0") ? formatted.substring(0, formatted.length() - 2) : formatted;
+    }
+
+    private long parseCount(String value) {
+        try {
+            return Long.parseLong(value == null ? "0" : value);
+        } catch (NumberFormatException ignored) {
+            return 0L;
+        }
+    }
+
     private void renderSettings() {
         renderSettings("");
     }
@@ -1422,7 +1589,7 @@ public final class MainActivity extends Activity {
 
         content.addView(button("Sign in with Google", SURFACE, this::startGoogleSignIn),
                 margins(dp(220), dp(50), 0, 0, 0, 10));
-        TextView playlistHelp = text("Account playlist browsing uses read-only YouTube access. Creating playlists, adding videos, or removing playlist items asks for a separate Google permission when you first use those actions. Youtv does not access watch history.",
+        TextView playlistHelp = text("Browsing subscriptions and playlists uses read-only YouTube access. Following or unfollowing channels, creating playlists, adding videos, or removing playlist items asks for a separate Google permission before the first write. Youtv does not access watch history.",
                 14, MUTED, false);
         playlistHelp.setLineSpacing(dp(2), 1f);
         content.addView(playlistHelp, margins(-1, -2, 0, 0, 0, 12));
@@ -1431,11 +1598,11 @@ public final class MainActivity extends Activity {
             TextView account = text("Google account is connected. You can load subscriptions and YouTube playlists from the home screen.",
                     15, MUTED, false);
             content.addView(account, margins(-1, -2, 0, 0, 0, 10));
-            if (AppPreferences.playlistScopeGranted(this)) {
-                content.addView(text("YouTube playlist management is enabled for this account.",
+            if (AppPreferences.writeScopeGranted(this)) {
+                content.addView(text("Channel and playlist actions are enabled for this account.",
                         14, MUTED, false), margins(-1, -2, 0, 0, 0, 8));
             } else {
-                content.addView(button("Enable playlist management", SURFACE,
+                content.addView(button("Enable channel & playlist actions", SURFACE,
                         () -> startGoogleSignIn(true, null)),
                         margins(dp(270), dp(48), 0, 0, 0, 10));
             }
@@ -1465,19 +1632,18 @@ public final class MainActivity extends Activity {
     }
 
     private void signOut() {
+        subscriptionMutationRequestId++;
+        subscriptionMutationLoading = false;
         TokenStore.clear(this);
-        AppPreferences.setPlaylistScopeGranted(this, false);
-        dataRequestId++;
+        AppPreferences.setWriteScopeGranted(this, false);
+        clearSubscriptionListState();
         clearSubscriptionFeedCache();
         clearAccountPlaylistState();
-        loading = false;
-        showingSubscriptions = false;
         videos.clear();
-        channels.clear();
         notice = "";
         authCancelled.set(true);
         playlistAuthorizationAction = null;
-        authorizationUsesPlaylistScope = false;
+        authorizationUsesWriteScope = false;
         renderSettings("Google account disconnected on this device.");
     }
 
@@ -1485,7 +1651,7 @@ public final class MainActivity extends Activity {
         startGoogleSignIn(false, null);
     }
 
-    private void startGoogleSignIn(boolean playlistManagement, Runnable afterAuthorization) {
+    private void startGoogleSignIn(boolean writeAccess, Runnable afterAuthorization) {
         String clientId = AppPreferences.clientId(this);
         String clientSecret = AppPreferences.clientSecret(this);
         if (clientId.isEmpty() || clientSecret.isEmpty()) {
@@ -1498,17 +1664,17 @@ public final class MainActivity extends Activity {
         }
 
         screenBeforeAuthorization = screen;
-        authorizationUsesPlaylistScope = playlistManagement;
+        authorizationUsesWriteScope = writeAccess;
         playlistAuthorizationAction = afterAuthorization;
         authCancelled.set(false);
         if (settingsMessage != null) {
-            settingsMessage.setText(playlistManagement
-                    ? "Requesting Google permission to manage YouTube playlists…"
+            settingsMessage.setText(writeAccess
+                    ? "Requesting Google permission to follow channels and manage playlists…"
                     : "Requesting a Google device sign-in code…");
         }
         ioExecutor.execute(() -> {
             try {
-                GoogleOAuth.DeviceCode code = GoogleOAuth.requestDeviceCode(clientId, playlistManagement);
+                GoogleOAuth.DeviceCode code = GoogleOAuth.requestDeviceCode(clientId, writeAccess);
                 mainHandler.post(() -> {
                     if (!authCancelled.get()) renderAuthorization(code);
                 });
@@ -1518,8 +1684,8 @@ public final class MainActivity extends Activity {
                 mainHandler.post(() -> {
                     if (authCancelled.get()) return;
                     clearSubscriptionFeedCache();
-                    if (playlistManagement) {
-                        AppPreferences.setPlaylistScopeGranted(this, true);
+                    if (writeAccess) {
+                        AppPreferences.setWriteScopeGranted(this, true);
                         screen = screenBeforeAuthorization;
                         Runnable action = playlistAuthorizationAction;
                         playlistAuthorizationAction = null;
@@ -1529,10 +1695,11 @@ public final class MainActivity extends Activity {
                             accountPlaylistsLoaded = false;
                             fetchAccountPlaylists(false);
                         } else {
-                            renderSettings("YouTube playlist management is enabled for this account.");
+                            renderSettings("Channel and playlist actions are enabled for this account.");
                         }
                     } else {
-                        AppPreferences.setPlaylistScopeGranted(this, false);
+                        AppPreferences.setWriteScopeGranted(this, false);
+                        clearSubscriptionListState();
                         clearAccountPlaylistState();
                         playlistAuthorizationAction = null;
                         notice = "Google account connected. Your sign-in token is encrypted on this device.";
@@ -1556,11 +1723,11 @@ public final class MainActivity extends Activity {
     private void renderAuthorization(GoogleOAuth.DeviceCode code) {
         screen = Screen.AUTHORIZATION;
         LinearLayout root = pageRoot();
-        root.addView(text(authorizationUsesPlaylistScope
-                        ? "Enable YouTube playlist management" : "Connect Google account",
+        root.addView(text(authorizationUsesWriteScope
+                        ? "Enable channel and playlist actions" : "Connect Google account",
                 26, TEXT, true), margins(-1, -2, 0, 2, 0, 10));
-        String prompt = authorizationUsesPlaylistScope
-                ? "Youtv will request permission to create playlists, add videos, and remove playlist items. It does not request watch history. Review Google's consent screen, then enter this code:"
+        String prompt = authorizationUsesWriteScope
+                ? "Youtv will request permission to subscribe to or unsubscribe from channels, create playlists, add videos, and remove playlist items. It does not request watch history. Review Google's consent screen, then enter this code:"
                 : "On a phone or computer, open this address and enter the code below:";
         root.addView(text(prompt, 16, MUTED, false), margins(-1, -2, 0, 0, 0, 8));
         TextView url = text(code.verificationUrl, 18, TEXT, true);
@@ -1584,7 +1751,7 @@ public final class MainActivity extends Activity {
         actions.addView(button("Cancel", SURFACE, () -> {
             authCancelled.set(true);
             playlistAuthorizationAction = null;
-            authorizationUsesPlaylistScope = false;
+            authorizationUsesWriteScope = false;
             renderSettings("Sign-in cancelled.");
         }), margins(dp(130), dp(50), 10, 0, 0, 0));
         root.addView(actions, new LinearLayout.LayoutParams(-1, dp(52)));
@@ -1605,39 +1772,83 @@ public final class MainActivity extends Activity {
             renderSettings("Connect a Google account before loading subscriptions.");
             return;
         }
-        String clientId = AppPreferences.clientId(this);
-        if (clientId.isEmpty()) {
-            renderSettings("Import the combined API key and OAuth JSON in Settings first.");
+        channels.clear();
+        subscriptionListNextPageToken = "";
+        showingSubscriptions = true;
+        lastQuery = "";
+        videos.clear();
+        searchChannels.clear();
+        searchPlaylists.clear();
+        fetchSubscriptionListPage("", false);
+    }
+
+    private void loadMoreSubscriptions() {
+        if (subscriptionListNextPageToken.isEmpty() || subscriptionListLoadingMore) return;
+        fetchSubscriptionListPage(subscriptionListNextPageToken, true);
+    }
+
+    private void fetchSubscriptionListPage(String pageToken, boolean append) {
+        if (!TokenStore.hasToken(this)) {
+            renderSettings("Connect a Google account before loading subscriptions.");
             return;
         }
-        loading = true;
+        String clientId = AppPreferences.clientId(this);
+        if (clientId.isEmpty()) {
+            renderSettings("Import the combined credentials JSON in Settings first.");
+            return;
+        }
+        loading = !append;
+        subscriptionListLoadingMore = append;
         showingSubscriptions = true;
         long requestId = ++dataRequestId;
-        videos.clear();
-        channels.clear();
-        notice = "Loading subscriptions from your Google account…";
+        notice = "";
         renderHome();
         ioExecutor.execute(() -> {
+            YouTubeApi.SubscriptionPage result = null;
+            String error = null;
             try {
                 String accessToken = GoogleOAuth.freshAccessToken(this, clientId);
-                List<YouTubeApi.Channel> result = YouTubeApi.subscriptions(accessToken);
-                mainHandler.post(() -> {
-                    if (requestId != dataRequestId) return;
-                    channels = result;
-                    loading = false;
-                    notice = "";
-                    if (screen == Screen.HOME) renderHome();
-                });
+                result = YouTubeApi.subscriptionPage(accessToken, pageToken);
             } catch (Exception exception) {
-                String error = friendlyError(exception);
-                mainHandler.post(() -> {
-                    if (requestId != dataRequestId) return;
-                    loading = false;
-                    notice = error;
-                    if (screen == Screen.HOME) renderHome();
-                });
+                error = friendlyError(exception);
             }
+            YouTubeApi.SubscriptionPage loadedPage = result;
+            String loadError = error;
+            mainHandler.post(() -> {
+                if (requestId != dataRequestId) return;
+                loading = false;
+                subscriptionListLoadingMore = false;
+                if (loadError != null) {
+                    notice = loadError;
+                } else if (loadedPage != null) {
+                    if (!append) channels.clear();
+                    channels.addAll(loadedPage.channels);
+                    subscriptionListNextPageToken = loadedPage.nextPageToken;
+                    notice = "";
+                }
+                if (screen == Screen.HOME) renderHome();
+            });
         });
+    }
+
+    private TextView searchModeChip(String label, SearchMode mode, String tag) {
+        int fill = searchMode == mode ? RED : SURFACE_ALT;
+        TextView chip = taggedButton(label, fill, tag, () -> selectSearchMode(mode));
+        chip.setTextSize(13);
+        return chip;
+    }
+
+    private void selectSearchMode(SearchMode mode) {
+        if (mode == null || searchMode == mode) return;
+        String pendingQuery = searchField == null ? lastQuery : searchField.getText().toString();
+        if (lastQuery.isEmpty()) captureHomeViewState();
+        searchMode = mode;
+        if (!lastQuery.isEmpty()) {
+            performSearch(lastQuery);
+        } else {
+            pendingHomeSearchText = pendingQuery;
+            renderHome();
+        }
     }
 
     private void performSearch(String query) {
@@ -1649,43 +1860,63 @@ public final class MainActivity extends Activity {
         loading = false;
         String cleaned = query == null ? "" : query.trim();
         if (cleaned.isEmpty()) {
-            notice = "Type a video title, topic, or channel name to search.";
+            lastQuery = "";
+            showingSubscriptions = false;
+            videos.clear();
+            searchChannels.clear();
+            searchPlaylists.clear();
+            notice = "Type a title, creator or playlist to search.";
             renderHome();
             if (searchField != null) searchField.requestFocus();
             return;
         }
+        if (channelId != null && !channelId.isEmpty()) searchMode = SearchMode.VIDEOS;
         String apiKey = AppPreferences.apiKey(this);
         if (apiKey.isEmpty()) {
-            notice = "Import the combined API key and OAuth JSON in Settings to search.";
+            notice = "Import the combined credentials JSON in Settings to search.";
             renderSettings(notice);
             return;
         }
+        SearchMode requestedMode = searchMode;
         lastQuery = cleaned;
         showingSubscriptions = false;
         videos.clear();
         channels.clear();
+        searchChannels.clear();
+        searchPlaylists.clear();
         loading = true;
-        notice = "Searching YouTube…";
+        notice = "";
         renderHome();
         ioExecutor.execute(() -> {
+            List<YouTubeApi.Video> foundVideos = null;
+            List<YouTubeApi.Channel> foundChannels = null;
+            List<YouTubeApi.Playlist> foundPlaylists = null;
+            String error = null;
             try {
-                List<YouTubeApi.Video> result = YouTubeApi.searchVideos(apiKey, cleaned, channelId);
-                mainHandler.post(() -> {
-                    if (requestId != dataRequestId) return;
-                    videos = result;
-                    loading = false;
-                    notice = "";
-                    if (screen == Screen.HOME) renderHome();
-                });
+                if (requestedMode == SearchMode.VIDEOS) {
+                    foundVideos = YouTubeApi.searchVideos(apiKey, cleaned, channelId);
+                } else if (requestedMode == SearchMode.CHANNELS) {
+                    foundChannels = YouTubeApi.searchChannels(apiKey, cleaned);
+                } else {
+                    foundPlaylists = YouTubeApi.searchPlaylists(apiKey, cleaned);
+                }
             } catch (Exception exception) {
-                String error = friendlyError(exception);
-                mainHandler.post(() -> {
-                    if (requestId != dataRequestId) return;
-                    loading = false;
-                    notice = error;
-                    if (screen == Screen.HOME) renderHome();
-                });
+                error = friendlyError(exception);
             }
+
+            List<YouTubeApi.Video> videoResult = foundVideos;
+            List<YouTubeApi.Channel> channelResult = foundChannels;
+            List<YouTubeApi.Playlist> playlistResult = foundPlaylists;
+            String searchError = error;
+            mainHandler.post(() -> {
+                if (requestId != dataRequestId) return;
+                videos = videoResult == null ? new ArrayList<>() : videoResult;
+                searchChannels = channelResult == null ? new ArrayList<>() : channelResult;
+                searchPlaylists = playlistResult == null ? new ArrayList<>() : playlistResult;
+                loading = false;
+                notice = searchError == null ? "" : searchError;
+                if (screen == Screen.HOME) renderHome();
+            });
         });
     }
 
@@ -1693,44 +1924,79 @@ public final class MainActivity extends Activity {
         LinearLayout card = horizontal();
         card.setTag("video-card:" + video.id);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(12), dp(10), dp(12), dp(10));
-        card.setBackground(rounded(SURFACE, 12, 0, Color.TRANSPARENT));
+        card.setPadding(dp(12), dp(12), dp(12), dp(12));
+        card.setBackground(rounded(SURFACE, 18, dp(1), OUTLINE));
         card.setFocusable(true);
         card.setClickable(true);
-        card.setOnFocusChangeListener((view, hasFocus) ->
-                view.setBackground(rounded(hasFocus ? SURFACE_FOCUS : SURFACE, 12,
-                        hasFocus ? dp(2) : 0, hasFocus ? RED : Color.TRANSPARENT)));
+        card.setOnFocusChangeListener((view, hasFocus) -> {
+            view.setBackground(rounded(hasFocus ? SURFACE_FOCUS : SURFACE, 18,
+                    hasFocus ? dp(2) : dp(1), hasFocus ? RED : OUTLINE));
+            view.animate().scaleX(hasFocus ? 1.008f : 1f).scaleY(hasFocus ? 1.008f : 1f)
+                    .setDuration(110).start();
+        });
 
+        FrameLayout thumbnailFrame = new FrameLayout(this);
+        thumbnailFrame.setBackground(rounded(SURFACE_ALT, 13, 0, Color.TRANSPARENT));
+        thumbnailFrame.setClipToOutline(true);
         ImageView thumbnail = new ImageView(this);
         thumbnail.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        thumbnail.setBackground(rounded(Color.rgb(39, 43, 53), 8, 0, Color.TRANSPARENT));
         thumbnail.setContentDescription("Thumbnail for " + video.title);
-        card.addView(thumbnail, new LinearLayout.LayoutParams(dp(168), dp(95)));
+        thumbnailFrame.addView(thumbnail, new FrameLayout.LayoutParams(-1, -1));
         loadThumbnail(video.thumbnailUrl, thumbnail);
+        String duration = formatDuration(video.duration);
+        if (!duration.isEmpty()) {
+            TextView durationTag = text(duration, 11, TEXT, true);
+            durationTag.setPadding(dp(6), dp(3), dp(6), dp(3));
+            durationTag.setBackground(rounded(Color.rgb(7, 9, 12), 6, 0, Color.TRANSPARENT));
+            FrameLayout.LayoutParams durationParams = new FrameLayout.LayoutParams(-2, -2,
+                    Gravity.BOTTOM | Gravity.END);
+            durationParams.setMargins(0, 0, dp(7), dp(7));
+            thumbnailFrame.addView(durationTag, durationParams);
+        }
+        card.addView(thumbnailFrame, new LinearLayout.LayoutParams(dp(178), dp(100)));
 
         LinearLayout details = vertical();
         details.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = text(video.title, 16, TEXT, true);
+        TextView title = text(video.title, 17, TEXT, true);
         title.setMaxLines(2);
-        TextView channel = text(video.channel, 13, MUTED, false);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        TextView channel = text(video.channel, 13, MUTED, true);
         channel.setMaxLines(1);
-        details.addView(title, margins(-1, -2, 0, 0, 0, 5));
-        details.addView(channel, new LinearLayout.LayoutParams(-1, -2));
+        StringBuilder metadata = new StringBuilder();
+        if (video.viewCount > 0L) metadata.append(formatCount(video.viewCount)).append(" views");
         if (video.publishedAtMs > 0L) {
-            details.addView(text("Uploaded " + relativeTime(video.publishedAtMs), 12, MUTED, false),
-                    margins(-1, -2, 0, 3, 0, 0));
+            if (metadata.length() > 0) metadata.append("  ·  ");
+            metadata.append(relativeTime(video.publishedAtMs));
         }
-        card.addView(details, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (metadata.length() == 0) metadata.append("YouTube video");
+        TextView stats = text(metadata.toString(), 12, MUTED, false);
+        stats.setMaxLines(1);
+        details.addView(title, margins(-1, -2, 0, 0, 0, 6));
+        details.addView(channel, margins(-1, -2, 0, 0, 0, 3));
+        details.addView(stats, margins(-1, -2, 0, 0, 0, 3));
+        if (!video.description.isEmpty()) {
+            TextView description = text(video.description, 12, MUTED, false);
+            description.setMaxLines(2);
+            description.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            details.addView(description, new LinearLayout.LayoutParams(-1, -2));
+        }
+        LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        detailParams.setMargins(dp(16), 0, dp(14), 0);
+        card.addView(details, detailParams);
 
+        LinearLayout actions = vertical();
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.addView(button("Details", SURFACE_ALT, () -> showVideoDetails(video)),
+                new LinearLayout.LayoutParams(dp(112), dp(36)));
         boolean alreadySaved = watchLaterVideoIds.contains(video.id);
-        TextView saveButton = button(alreadySaved ? "Saved" : "Save", SURFACE, () -> { });
+        TextView saveButton = button(alreadySaved ? "Saved ✓" : "Save", SURFACE_ALT, () -> { });
         saveButton.setTag("watch-later-toggle:" + video.id);
         saveButton.setContentDescription(alreadySaved
                 ? "Remove " + video.title + " from Watch Later"
                 : "Save " + video.title + " to Watch Later");
         saveButton.setOnClickListener(view -> {
             boolean saved = toggleWatchLater(video);
-            ((TextView) view).setText(saved ? "Saved" : "Save");
+            ((TextView) view).setText(saved ? "Saved ✓" : "Save");
             view.setContentDescription(saved
                     ? "Remove " + video.title + " from Watch Later"
                     : "Save " + video.title + " to Watch Later");
@@ -1740,9 +2006,9 @@ public final class MainActivity extends Activity {
                     int removedIndex = list.indexOfChild(card);
                     list.removeView(card);
                     if (list.getChildCount() == 0 && list instanceof LinearLayout) {
-                        ((LinearLayout) list).addView(text(
-                                "Your Watch Later list is empty. Save a video from Home or Search.",
-                                16, MUTED, false), margins(-1, -2, 0, 4, 0, 12));
+                        ((LinearLayout) list).addView(emptyState("Nothing saved yet",
+                                "Save a video from Home or Search and it will be kept on this device."),
+                                margins(-1, -2, 0, 4, 0, 12));
                         View back = getWindow().getDecorView().findViewWithTag("watch-later-back");
                         if (back != null) back.requestFocus();
                     } else if (list.getChildCount() > 0) {
@@ -1753,10 +2019,10 @@ public final class MainActivity extends Activity {
                 }
             }
         });
-        card.addView(saveButton, margins(dp(100), dp(48), 10, 0, 0, 0));
-        boolean inAccountPlaylist = screen == Screen.PLAYLIST_ITEMS;
-        TextView playlistButton = button(inAccountPlaylist ? "Remove" : "Add to playlist",
-                SURFACE, () -> { });
+        actions.addView(saveButton, margins(dp(112), dp(36), 0, 5, 0, 0));
+        boolean inAccountPlaylist = screen == Screen.PLAYLIST_ITEMS && selectedPlaylistIsAccountOwned;
+        TextView playlistButton = button(inAccountPlaylist ? "Remove from list" : "Add to playlist",
+                SURFACE_ALT, () -> { });
         playlistButton.setTag((inAccountPlaylist ? "playlist-remove:" : "playlist-add:") + video.id);
         playlistButton.setContentDescription(inAccountPlaylist
                 ? "Remove " + video.title + " from "
@@ -1766,9 +2032,76 @@ public final class MainActivity extends Activity {
             if (inAccountPlaylist) removeVideoFromPlaylist(video);
             else openPlaylistPicker(video);
         });
-        card.addView(playlistButton, margins(dp(142), dp(48), 0, 0, 0, 0));
+        actions.addView(playlistButton, margins(dp(112), dp(36), 0, 5, 0, 0));
+        card.addView(actions);
         card.setOnClickListener(view -> playVideo(video));
-        content.addView(card, margins(-1, -2, 0, 0, 0, 9));
+        content.addView(card, margins(-1, -2, 0, 0, 0, 10));
+    }
+
+    private void showVideoDetails(YouTubeApi.Video video) {
+        if (video == null) return;
+        String apiKey = AppPreferences.apiKey(this);
+        if (video.metadataLoaded || apiKey.isEmpty()) {
+            showVideoDetailsDialog(video);
+            return;
+        }
+        AlertDialog loadingDialog = new AlertDialog.Builder(this)
+                .setTitle("Video details")
+                .setMessage("Loading metadata from YouTube…")
+                .setNegativeButton("Close", null)
+                .create();
+        loadingDialog.show();
+        ioExecutor.execute(() -> {
+            YouTubeApi.Video details = null;
+            String error = null;
+            try {
+                details = YouTubeApi.videoDetails(apiKey, video.id);
+            } catch (Exception exception) {
+                error = friendlyError(exception);
+            }
+            YouTubeApi.Video loadedDetails = details;
+            String loadError = error;
+            mainHandler.post(() -> {
+                if (isFinishing()) return;
+                if (loadingDialog.isShowing()) loadingDialog.dismiss();
+                if (loadError != null) {
+                    Toast.makeText(this, loadError, Toast.LENGTH_LONG).show();
+                } else {
+                    showVideoDetailsDialog(loadedDetails == null ? video : loadedDetails);
+                }
+            });
+        });
+    }
+
+    private void showVideoDetailsDialog(YouTubeApi.Video video) {
+        StringBuilder message = new StringBuilder();
+        message.append(video.channel);
+        if (video.publishedAtMs > 0L) {
+            message.append("\nUploaded ").append(relativeTime(video.publishedAtMs));
+        }
+        if (video.duration != null && !video.duration.isEmpty()) {
+            message.append("\nDuration: ").append(formatDuration(video.duration));
+        }
+        if (video.viewCount > 0L) message.append("\nViews: ").append(formatCount(video.viewCount));
+        if (video.likeCount > 0L) message.append("\nLikes: ").append(formatCount(video.likeCount));
+        if (video.commentCount > 0L) message.append("\nComments: ").append(formatCount(video.commentCount));
+        if (video.categoryId != null && !video.categoryId.isEmpty()) {
+            message.append("\nCategory ID: ").append(video.categoryId);
+        }
+        if (video.description != null && !video.description.isEmpty()) {
+            message.append("\n\n").append(video.description.trim());
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(video.title)
+                .setMessage(message.toString())
+                .setPositiveButton("Play video", (window, which) -> playVideo(video))
+                .setNegativeButton("Close", null)
+                .create();
+        dialog.setOnShowListener(ignored -> {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(RED);
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(MUTED);
+        });
+        dialog.show();
     }
 
     private boolean toggleWatchLater(YouTubeApi.Video video) {
@@ -1790,33 +2123,326 @@ public final class MainActivity extends Activity {
 
     private void addChannelCard(LinearLayout content, YouTubeApi.Channel channel) {
         LinearLayout card = horizontal();
+        card.setTag("channel-card:" + channel.id);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(16), dp(12), dp(14), dp(12));
-        card.setBackground(rounded(SURFACE, 12, 0, Color.TRANSPARENT));
-        TextView initial = text(channel.title.isEmpty() ? "Y" : channel.title.substring(0, 1).toUpperCase(),
-                20, RED, true);
+        card.setPadding(dp(14), dp(12), dp(12), dp(12));
+        card.setBackground(rounded(SURFACE, 18, dp(1), OUTLINE));
+        card.setFocusable(true);
+        card.setClickable(true);
+        card.setOnFocusChangeListener((view, hasFocus) -> {
+            view.setBackground(rounded(hasFocus ? SURFACE_FOCUS : SURFACE, 18,
+                    hasFocus ? dp(2) : dp(1), hasFocus ? RED : OUTLINE));
+            view.animate().scaleX(hasFocus ? 1.008f : 1f).scaleY(hasFocus ? 1.008f : 1f)
+                    .setDuration(110).start();
+        });
+
+        FrameLayout avatarFrame = new FrameLayout(this);
+        TextView initial = text(channel.title.isEmpty() ? "Y"
+                : channel.title.substring(0, 1).toUpperCase(Locale.ROOT), 20, TEXT, true);
         initial.setGravity(Gravity.CENTER);
-        initial.setBackground(rounded(Color.rgb(43, 31, 34), 40, 0, Color.TRANSPARENT));
-        card.addView(initial, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        GradientDrawable avatarBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR, new int[]{RED, Color.rgb(129, 44, 63)});
+        avatarBg.setShape(GradientDrawable.OVAL);
+        initial.setBackground(avatarBg);
+        avatarFrame.addView(initial, new FrameLayout.LayoutParams(-1, -1));
+        if (!channel.thumbnailUrl.isEmpty()) {
+            ImageView avatar = new ImageView(this);
+            avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            avatar.setBackground(rounded(SURFACE_ALT, 40, 0, Color.TRANSPARENT));
+            avatar.setClipToOutline(true);
+            avatarFrame.addView(avatar, new FrameLayout.LayoutParams(-1, -1));
+            loadThumbnail(channel.thumbnailUrl, avatar);
+        }
+        card.addView(avatarFrame, new LinearLayout.LayoutParams(dp(54), dp(54)));
+
         LinearLayout details = vertical();
         details.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = text(channel.title, 16, TEXT, true);
+        TextView title = text(channel.title, 17, TEXT, true);
         title.setMaxLines(1);
-        details.addView(title, new LinearLayout.LayoutParams(-1, -2));
-        TextView description = text(channel.description.isEmpty() ? "YouTube subscription" : channel.description,
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        StringBuilder stats = new StringBuilder();
+        if (!channel.customUrl.isEmpty()) stats.append(channel.customUrl.startsWith("@")
+                ? channel.customUrl : "@" + channel.customUrl);
+        if (!channel.subscriberCount.isEmpty()) {
+            if (stats.length() > 0) stats.append("  ·  ");
+            stats.append(formatCount(parseCount(channel.subscriberCount))).append(" subscribers");
+        } else if (channel.metadataLoaded) {
+            if (stats.length() > 0) stats.append("  ·  ");
+            stats.append("Subscribers hidden");
+        }
+        if (!channel.videoCount.isEmpty()) {
+            if (stats.length() > 0) stats.append("  ·  ");
+            stats.append(formatCount(parseCount(channel.videoCount))).append(" videos");
+        }
+        if (stats.length() == 0) stats.append("YouTube channel");
+        TextView metadata = text(stats.toString(), 12, RED, true);
+        metadata.setMaxLines(1);
+        TextView description = text(channel.description.isEmpty()
+                        ? "Open channel details and recent uploads." : channel.description,
                 12, MUTED, false);
-        description.setMaxLines(1);
-        details.addView(description, margins(-1, -2, 0, 3, 0, 0));
+        description.setMaxLines(2);
+        description.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        details.addView(title, margins(-1, -2, 0, 0, 0, 3));
+        details.addView(metadata, margins(-1, -2, 0, 0, 0, 3));
+        details.addView(description, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout.LayoutParams detailsParams = new LinearLayout.LayoutParams(0, -2, 1f);
         detailsParams.setMargins(dp(14), 0, dp(14), 0);
         card.addView(details, detailsParams);
-        card.setFocusable(true);
-        card.setClickable(true);
-        card.setOnFocusChangeListener((view, hasFocus) ->
-                view.setBackground(rounded(hasFocus ? SURFACE_FOCUS : SURFACE, 12,
-                        hasFocus ? dp(2) : 0, hasFocus ? RED : Color.TRANSPARENT)));
-        card.setOnClickListener(view -> performSearch(channel.title, channel.id));
-        content.addView(card, margins(-1, -2, 0, 0, 0, 9));
+
+        LinearLayout actions = vertical();
+        actions.addView(taggedButton("Details", SURFACE_ALT, "channel-details:" + channel.id,
+                        () -> showChannelDetails(channel)),
+                new LinearLayout.LayoutParams(dp(108), dp(34)));
+        actions.addView(taggedButton("Videos", SURFACE_ALT, "channel-videos:" + channel.id,
+                        () -> performSearch(channel.title, channel.id)),
+                margins(dp(108), dp(34), 0, 4, 0, 0));
+        String subscriptionLabel = !TokenStore.hasToken(this) ? "Connect"
+                : !channel.subscriptionStatusKnown ? "Check"
+                : channel.subscriptionId.isEmpty() ? "Subscribe" : "Unsubscribe";
+        int subscriptionColor = channel.subscriptionStatusKnown && channel.subscriptionId.isEmpty()
+                ? RED : SURFACE_ALT;
+        TextView subscriptionButton = taggedButton(subscriptionLabel, subscriptionColor,
+                "channel-subscription:" + channel.id, () -> handleChannelSubscription(channel));
+        subscriptionButton.setContentDescription(subscriptionLabel + " " + channel.title);
+        actions.addView(subscriptionButton, margins(dp(108), dp(34), 0, 4, 0, 0));
+        card.addView(actions);
+        card.setOnClickListener(view -> showChannelDetails(channel));
+        content.addView(card, margins(-1, -2, 0, 0, 0, 10));
+    }
+
+    private void handleChannelSubscription(YouTubeApi.Channel channel) {
+        if (channel == null) return;
+        if (subscriptionMutationLoading) {
+            Toast.makeText(this, "A YouTube account action is already in progress.",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!TokenStore.hasToken(this)) {
+            if (AppPreferences.apiKey(this).isEmpty() || AppPreferences.clientId(this).isEmpty()
+                    || AppPreferences.clientSecret(this).isEmpty()) {
+                renderSettings("Import the combined credentials JSON before connecting to subscribe.");
+            } else {
+                startGoogleSignIn();
+            }
+            return;
+        }
+        if (!channel.subscriptionStatusKnown) {
+            refreshChannelSubscriptionStatus(channel);
+            return;
+        }
+        requestYouTubeWriteAccess(() -> {
+            if (channel.subscriptionId.isEmpty()) {
+                performSubscriptionMutation(channel, true);
+            } else {
+                new AlertDialog.Builder(this)
+                        .setTitle("Unsubscribe from this channel?")
+                        .setMessage("You can follow the channel again at any time.")
+                        .setNegativeButton("Keep following", null)
+                        .setPositiveButton("Unsubscribe",
+                                (dialog, which) -> performSubscriptionMutation(channel, false))
+                        .show();
+            }
+        });
+    }
+
+    private void refreshChannelSubscriptionStatus(YouTubeApi.Channel channel) {
+        String clientId = AppPreferences.clientId(this);
+        if (clientId.isEmpty()) {
+            renderSettings("Import your combined OAuth credentials in Settings first.");
+            return;
+        }
+        if (subscriptionMutationLoading) return;
+        subscriptionMutationLoading = true;
+        long requestId = ++subscriptionMutationRequestId;
+        notice = "Checking your subscription status…";
+        if (screen == Screen.HOME) {
+            captureHomeViewState();
+            renderHome();
+        }
+        ioExecutor.execute(() -> {
+            String subscriptionId = "";
+            String error = null;
+            try {
+                String accessToken = GoogleOAuth.freshAccessToken(this, clientId);
+                subscriptionId = YouTubeApi.subscriptionIdForChannel(accessToken, channel.id);
+            } catch (Exception exception) {
+                error = friendlyError(exception);
+            }
+            String resultId = subscriptionId;
+            String resultError = error;
+            mainHandler.post(() -> {
+                if (isFinishing() || requestId != subscriptionMutationRequestId) return;
+                subscriptionMutationLoading = false;
+                if (resultError != null) {
+                    notice = resultError;
+                    Toast.makeText(this, resultError, Toast.LENGTH_LONG).show();
+                } else {
+                    updateChannelSubscriptionState(channel.id, resultId);
+                    notice = "";
+                }
+                if (screen == Screen.HOME) {
+                    captureHomeViewState();
+                    renderHome();
+                }
+            });
+        });
+    }
+
+    private void performSubscriptionMutation(YouTubeApi.Channel channel, boolean subscribe) {
+        if (subscriptionMutationLoading || channel == null) return;
+        String apiKey = AppPreferences.apiKey(this);
+        String clientId = AppPreferences.clientId(this);
+        if (apiKey.isEmpty() || clientId.isEmpty()) {
+            renderSettings("Import the combined API key and OAuth client credentials first.");
+            return;
+        }
+        subscriptionMutationLoading = true;
+        notice = subscribe ? "Subscribing to " + channel.title + "…"
+                : "Unsubscribing from " + channel.title + "…";
+        if (screen == Screen.HOME) {
+            captureHomeViewState();
+            renderHome();
+        }
+        long requestId = ++subscriptionMutationRequestId;
+        String subscriptionId = channel.subscriptionId;
+        ioExecutor.execute(() -> {
+            String createdSubscriptionId = "";
+            String error = null;
+            try {
+                String accessToken = GoogleOAuth.freshAccessToken(this, clientId);
+                if (subscribe) {
+                    createdSubscriptionId = YouTubeApi.subscribeToChannel(apiKey, accessToken, channel.id);
+                } else {
+                    YouTubeApi.unsubscribeFromChannel(apiKey, accessToken, subscriptionId);
+                }
+            } catch (Exception exception) {
+                error = friendlyError(exception);
+            }
+            String resultSubscriptionId = createdSubscriptionId;
+            String mutationError = error;
+            mainHandler.post(() -> {
+                if (isFinishing() || requestId != subscriptionMutationRequestId) return;
+                subscriptionMutationLoading = false;
+                if (mutationError != null) {
+                    notice = mutationError;
+                    Toast.makeText(this, mutationError, Toast.LENGTH_LONG).show();
+                } else {
+                    updateChannelSubscriptionState(channel.id, subscribe ? resultSubscriptionId : "");
+                    if (!subscribe && showingSubscriptions) {
+                        for (int index = channels.size() - 1; index >= 0; index--) {
+                            if (channel.id.equals(channels.get(index).id)) channels.remove(index);
+                        }
+                    }
+                    clearSubscriptionFeedCache();
+                    notice = "";
+                    Toast.makeText(this, subscribe ? "Subscribed to " + channel.title
+                            : "Unsubscribed from " + channel.title, Toast.LENGTH_SHORT).show();
+                }
+                if (screen == Screen.HOME) {
+                    captureHomeViewState();
+                    renderHome();
+                }
+            });
+        });
+    }
+
+    private void updateChannelSubscriptionState(String channelId, String subscriptionId) {
+        for (YouTubeApi.Channel channel : channels) {
+            if (channelId.equals(channel.id)) {
+                channel.subscriptionId = subscriptionId;
+                channel.subscriptionStatusKnown = true;
+            }
+        }
+        for (YouTubeApi.Channel channel : searchChannels) {
+            if (channelId.equals(channel.id)) {
+                channel.subscriptionId = subscriptionId;
+                channel.subscriptionStatusKnown = true;
+            }
+        }
+    }
+
+    private void showChannelDetails(YouTubeApi.Channel channel) {
+        if (channel == null) return;
+        if (channel.metadataLoaded || AppPreferences.apiKey(this).isEmpty()) {
+            showChannelDetailsDialog(channel);
+            return;
+        }
+        AlertDialog loadingDialog = new AlertDialog.Builder(this)
+                .setTitle("Channel details")
+                .setMessage("Loading channel metadata…")
+                .setNegativeButton("Close", null)
+                .create();
+        loadingDialog.show();
+        String apiKey = AppPreferences.apiKey(this);
+        ioExecutor.execute(() -> {
+            YouTubeApi.Channel details = null;
+            String error = null;
+            try {
+                details = YouTubeApi.channelDetails(apiKey, channel.id);
+            } catch (Exception exception) {
+                error = friendlyError(exception);
+            }
+            YouTubeApi.Channel loadedDetails = details;
+            String loadError = error;
+            mainHandler.post(() -> {
+                if (isFinishing()) return;
+                if (loadingDialog.isShowing()) loadingDialog.dismiss();
+                if (loadError != null) {
+                    Toast.makeText(this, loadError, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                YouTubeApi.Channel detail = loadedDetails == null ? channel : loadedDetails;
+                detail.subscriptionId = channel.subscriptionId;
+                detail.subscriptionStatusKnown = channel.subscriptionStatusKnown;
+                replaceChannelDetails(detail);
+                showChannelDetailsDialog(detail);
+            });
+        });
+    }
+
+    private void replaceChannelDetails(YouTubeApi.Channel updated) {
+        for (int index = 0; index < channels.size(); index++) {
+            if (updated.id.equals(channels.get(index).id)) channels.set(index, updated);
+        }
+        for (int index = 0; index < searchChannels.size(); index++) {
+            if (updated.id.equals(searchChannels.get(index).id)) searchChannels.set(index, updated);
+        }
+    }
+
+    private void showChannelDetailsDialog(YouTubeApi.Channel channel) {
+        StringBuilder message = new StringBuilder();
+        if (!channel.customUrl.isEmpty()) message.append(channel.customUrl);
+        if (!channel.subscriberCount.isEmpty()) {
+            appendDetail(message, formatCount(parseCount(channel.subscriberCount)) + " subscribers");
+        } else if (channel.metadataLoaded) {
+            appendDetail(message, "Subscriber count hidden");
+        }
+        if (!channel.videoCount.isEmpty()) {
+            appendDetail(message, formatCount(parseCount(channel.videoCount)) + " videos");
+        }
+        if (!channel.viewCount.isEmpty()) {
+            appendDetail(message, formatCount(parseCount(channel.viewCount)) + " total views");
+        }
+        if (channel.publishedAtMs > 0L) {
+            appendDetail(message, "Joined " + relativeTime(channel.publishedAtMs));
+        }
+        if (!channel.description.isEmpty()) appendDetail(message, "\n" + channel.description.trim());
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(channel.title)
+                .setMessage(message.length() == 0 ? "Channel metadata is not available." : message.toString())
+                .setNeutralButton("View videos", (window, which) -> performSearch(channel.title, channel.id))
+                .setPositiveButton("Done", null)
+                .create();
+        dialog.setOnShowListener(ignored -> {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setTextColor(RED);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(MUTED);
+        });
+        dialog.show();
+    }
+
+    private void appendDetail(StringBuilder builder, String value) {
+        if (builder.length() > 0) builder.append('\n');
+        builder.append(value);
     }
 
     private void loadThumbnail(String address, ImageView target) {
@@ -2009,9 +2635,22 @@ public final class MainActivity extends Activity {
 
     private LinearLayout pageRoot() {
         LinearLayout root = vertical();
-        root.setBackgroundColor(BG);
-        root.setPadding(dp(28), dp(18), dp(28), dp(18));
+        GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{BG_TOP, BG, BG});
+        root.setBackground(background);
+        root.setPadding(dp(34), dp(22), dp(34), dp(22));
         return root;
+    }
+
+    private LinearLayout emptyState(String title, String message) {
+        LinearLayout panel = vertical();
+        panel.setPadding(dp(20), dp(18), dp(20), dp(18));
+        panel.setBackground(rounded(SURFACE, 18, dp(1), OUTLINE));
+        panel.addView(text(title, 17, TEXT, true), margins(-1, -2, 0, 0, 0, 5));
+        TextView description = text(message, 13, MUTED, false);
+        description.setLineSpacing(dp(2), 1f);
+        panel.addView(description, new LinearLayout.LayoutParams(-1, -2));
+        return panel;
     }
 
     private LinearLayout vertical() {
@@ -2032,7 +2671,8 @@ public final class MainActivity extends Activity {
         view.setTextSize(sizeSp);
         view.setTextColor(color);
         view.setGravity(Gravity.CENTER_VERTICAL);
-        view.setTypeface(Typeface.create("sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL));
+        view.setTypeface(Typeface.create(bold ? "sans-serif-medium" : "sans-serif",
+                Typeface.NORMAL));
         view.setIncludeFontPadding(true);
         return view;
     }
@@ -2044,21 +2684,25 @@ public final class MainActivity extends Activity {
     }
 
     private TextView button(String label, int color, Runnable action) {
-        TextView view = text(label, 15, TEXT, true);
+        TextView view = text(label, 14, TEXT, true);
         view.setGravity(Gravity.CENTER);
         view.setPadding(dp(13), dp(8), dp(13), dp(8));
-        view.setBackground(rounded(color, 11, 0, Color.TRANSPARENT));
+        view.setBackground(rounded(color, 14, dp(1), color == RED ? RED : OUTLINE));
         view.setFocusable(true);
         view.setFocusableInTouchMode(true);
         view.setClickable(true);
+        view.setStateListAnimator(null);
         view.setOnFocusChangeListener((target, hasFocus) -> {
             int base = color == RED ? RED : (hasFocus ? SURFACE_FOCUS : color);
-            target.setBackground(rounded(base, 11, hasFocus ? dp(2) : 0,
-                    hasFocus ? Color.WHITE : Color.TRANSPARENT));
-            target.setScaleX(hasFocus ? 1.02f : 1f);
-            target.setScaleY(hasFocus ? 1.02f : 1f);
+            int border = hasFocus ? Color.WHITE : (color == RED ? RED : OUTLINE);
+            target.setBackground(rounded(base, 14, hasFocus ? dp(2) : dp(1), border));
+            target.animate().scaleX(hasFocus ? 1.035f : 1f).scaleY(hasFocus ? 1.035f : 1f)
+                    .setDuration(115).start();
+            target.setElevation(hasFocus ? dp(4) : 0);
         });
-        view.setOnClickListener(target -> action.run());
+        view.setOnClickListener(target -> {
+            if (action != null) action.run();
+        });
         return view;
     }
 
