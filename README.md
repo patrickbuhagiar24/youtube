@@ -1,6 +1,6 @@
 # Youtv — Android YouTube player
 
-Youtv is a lightweight, remote-friendly Android app for searching YouTube videos, viewing a signed-in account's subscriptions, and playing videos with YouTube's official embedded player. It is intended for the uploaded Amlogic p291 TV box report (Android 9 / API 28, 32-bit ARM, 1 GB RAM).
+Youtv is a lightweight, remote-friendly Android app for searching YouTube videos, channels, and playlists; managing subscriptions and account playlists; and playing videos with YouTube's official embedded player. It is intended for the uploaded Amlogic p291 TV box report (Android 9 / API 28, 32-bit ARM, 1 GB RAM).
 
 The app is deliberately **bring-your-own Google Cloud project**: no API key, OAuth client ID, or client secret is included in the source. Google sign-in uses the OAuth 2.0 device authorization flow so a user can approve access on a phone or computer without typing a password into the TV.
 
@@ -8,8 +8,8 @@ This branch keeps Youtv directly at the repository root. Yousub is maintained in
 
 ## Features
 
-- YouTube Data API v3 video search (up to 12 results per query).
-- Google OAuth device-code sign-in and a personal account's YouTube subscriptions and playlists. Playlists can be browsed, created, and edited; playlist management asks for separate Google consent when first needed.
+- YouTube Data API v3 search for videos, channels, and playlists (up to 12 results per query), with video duration/statistics and channel/playlist metadata where available.
+- Google OAuth device-code sign-in and a personal account's YouTube subscriptions and playlists. Channel cards can check subscription status and subscribe/unsubscribe; playlists can be browsed, created, and edited. Write actions request separate Google consent when first needed.
 - A home feed of recent public uploads from subscribed channels, fetched through the official YouTube Data API; it is not YouTube's personalized recommendation feed. It checks 20 channels at a time, loads further subscription pages on demand, and caches the feed locally for 15 minutes.
 - A device-local **Watch later** list that can save videos from Home or Search without requesting extra Google permissions.
 - Feed and saved-video cards show relative upload dates; the feed also shows when it was last updated.
@@ -31,7 +31,7 @@ See [`docs/DEVICE_SPEC.md`](docs/DEVICE_SPEC.md) for the uploaded report summary
 
 1. Create or select a Google Cloud project and enable **YouTube Data API v3**.
 2. Create an API key in the same project. Restrict it to **YouTube Data API v3**. For this Youtv version, set Application restrictions to **None**; its HTTP requests do not yet include Android package/certificate identity headers, so an Android-app restriction can reject them.
-3. Configure the OAuth audience for personal testing (External audience for a consumer Google account; add the account as a test user). Add `https://www.googleapis.com/auth/youtube.readonly` for browsing and `https://www.googleapis.com/auth/youtube.force-ssl` for playlist creation and edits. Youtv requests the playlist-management scope only when you first create a playlist, add a video, or remove a playlist item. It does not request watch-history access.
+3. Configure the OAuth audience for personal testing (External audience for a consumer Google account; add the account as a test user). Add `https://www.googleapis.com/auth/youtube.readonly` for browsing and `https://www.googleapis.com/auth/youtube.force-ssl` for channel subscriptions and playlist writes. Youtv requests the write scope only when you first subscribe/unsubscribe, create a playlist, add a video, or remove a playlist item. It does not request watch-history access.
 4. Create an OAuth client for **TVs and Limited Input Devices**. Download its JSON file if Google Cloud offers the download.
 5. Prepare a flat combined credentials JSON with the TV OAuth client ID, its matching client secret, and the API key. If you downloaded Google's OAuth JSON, copy its `client_id` and `client_secret` into the top-level fields below:
 
@@ -72,8 +72,8 @@ The `Youtv Android` GitHub Actions workflow builds debug and release variants on
 
 ## Controls and troubleshooting
 
-- Use the remote's D-pad to focus a search result; press OK/Enter to play it. Choose **Save** on a card to add it to **Watch later**; the list is stored only on this device. Choose **Add to playlist** to save a video to a playlist in the signed-in YouTube account. The two lists are separate. Back/Escape returns to the previous list.
-- Open **My playlists** to browse the signed-in account's playlists. You can create playlists, add videos, and remove playlist items after granting the additional YouTube playlist-management permission. Newly created playlists are private by default. Youtv does not access watch history.
+- Use the remote's D-pad to focus a search result; press OK/Enter to play it. Search mode chips switch between videos, channels, and playlists. Video and channel cards expose metadata details; channel cards check subscription state before offering subscribe/unsubscribe. Choose **Save** on a video card to add it to **Watch later** on this device, or **Add to playlist** to use a signed-in YouTube playlist. The two lists are separate. Back/Escape returns to the previous screen.
+- Open **Playlists** to browse the signed-in account's playlists. You can create playlists, add videos, and remove playlist items after granting the additional YouTube write permission. Newly created playlists are private by default. Youtv does not access watch history.
 - **Load more channels** checks the next page of subscriptions only when requested, which makes additional Data API calls and consumes quota.
 - Search needs a valid API key imported in the combined credentials JSON and YouTube Data API v3 enabled in its Google Cloud project.
 - Subscription access needs a valid TV/limited-input OAuth client ID and a connected Google account. OAuth audience `Testing` has Google's normal test-user and token-expiry limitations; see the OAuth guide.

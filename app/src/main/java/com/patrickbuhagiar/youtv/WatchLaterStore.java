@@ -33,7 +33,11 @@ final class WatchLaterStore {
                         item.optString("title", "Untitled video"),
                         item.optString("channel", "YouTube channel"),
                         item.optString("thumbnail_url", ""),
-                        item.optLong("published_at_ms", 0L)));
+                        item.optLong("published_at_ms", 0L), "",
+                        item.optString("channel_id", ""), item.optString("description", ""),
+                        item.optString("duration", ""), item.optLong("view_count", 0L),
+                        item.optLong("like_count", 0L), item.optLong("comment_count", 0L),
+                        item.optString("category_id", ""), item.optBoolean("metadata_loaded", false)));
             }
             return videos;
         } catch (JSONException exception) {
@@ -51,6 +55,14 @@ final class WatchLaterStore {
                 item.put("channel", safe(video.channel));
                 item.put("thumbnail_url", safe(video.thumbnailUrl));
                 item.put("published_at_ms", video.publishedAtMs);
+                item.put("channel_id", safe(video.channelId));
+                item.put("description", safe(video.description));
+                item.put("duration", safe(video.duration));
+                item.put("view_count", video.viewCount);
+                item.put("like_count", video.likeCount);
+                item.put("comment_count", video.commentCount);
+                item.put("category_id", safe(video.categoryId));
+                item.put("metadata_loaded", video.metadataLoaded);
                 items.put(item);
             }
         } catch (JSONException exception) {

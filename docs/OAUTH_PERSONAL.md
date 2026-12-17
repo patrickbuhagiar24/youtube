@@ -5,12 +5,12 @@ Youtv uses Google's OAuth 2.0 **device authorization flow**. The TV displays a s
 ## Google Cloud configuration
 
 1. **Create/select a project.** In Google Cloud Console, enable **YouTube Data API v3**.
-2. **Set up the OAuth consent screen / Google Auth Platform.** For a personal consumer Google account, choose the consumer-facing **External** audience (not Workspace-only Internal). Keep the app in **Testing** for personal use and add the exact Google account that will sign in as a test user. If the console presents a specific “Personal” audience option for your project, use that single-user option; Google consoles commonly label consumer accounts as External.
+2. **Set up the OAuth consent screen / Google Auth Platform.** For a personal consumer Google account, choose the consumer-facing **External** audience (not Workspace-only Internal). Keep the app in **Testing** for personal use and add the exact Google account that will sign in as a test user. If the console presents a specific “Personal” audience option for your project, use that single-user option; Google consoles commonly label consumer accounts as External. YouTube's write scope may require additional Google review for public distribution; personal testing should use the test-user flow.
 3. **Configure branding and data access.** Give the consent screen an app name and support contact. Add these two YouTube Data API scopes:
-   - `https://www.googleapis.com/auth/youtube.readonly` — used for subscriptions and browsing account playlists.
-   - `https://www.googleapis.com/auth/youtube.force-ssl` — used only when creating a playlist, adding a video, or removing a playlist item. Youtv asks for this additional permission separately at the point of use.
+   - `https://www.googleapis.com/auth/youtube.readonly` — used for searching the signed-in user's subscriptions and browsing account playlists.
+   - `https://www.googleapis.com/auth/youtube.force-ssl` — used only for channel subscribe/unsubscribe and playlist writes (create, add, remove). Youtv asks for this additional permission separately at the point of use.
 
-   The YouTube Data API does not provide a playlist-write-only scope; Google describes the second scope as access to manage YouTube videos and playlists. Youtv calls only the playlist endpoints for its playlist feature and does not request or read watch history.
+   The YouTube Data API does not provide a subscription-write-only or playlist-write-only scope; Google describes the second scope as access to manage YouTube videos and playlists. Youtv uses it only for the requested subscription and playlist actions and does not request or read watch history.
 4. **Create the device OAuth client.** Under OAuth clients, select the client type named **TVs and Limited Input Devices** (sometimes displayed as TV / limited-input device). Download its JSON file if Google Cloud offers that option. Youtv uses the client ID to request a device code and sends the matching client secret when exchanging the approved code and refreshing tokens. It does not use an embedded password form or redirect URI.
 5. **Create an API key** in the same project. Restrict it to **YouTube Data API v3**. For this Youtv version, set Application restrictions to **None**: its HTTP requests do not yet include Android package/certificate identity headers, so an Android-app restriction can reject them.
 6. Prepare a combined credentials JSON with the TV OAuth client ID, its matching client secret, and the API key. If you downloaded Google's OAuth JSON, copy `client_id` and `client_secret` into the top-level fields below:
@@ -24,7 +24,7 @@ Youtv uses Google's OAuth 2.0 **device authorization flow**. The TV displays a s
    ```
 
    Keep this file private. Youtv Settings → **Import credentials JSON** reads these values and saves them in app-private storage. There is no separate API-key field. Youtv also accepts `api_key` as an alias for `youtube_api_key`; for compatibility, it can read `client_id` and `client_secret` nested under `installed` or `web`.
-7. Choose **Sign in with Google**, then visit the Google verification URL shown by Youtv on another device and enter the displayed code. Youtv keeps polling until Google approves the code or the expiry time returned by Google is reached. This first sign-in requests read-only access. The first time you create or edit an account playlist, Youtv starts a separate device authorization for `youtube.force-ssl`; approve that request to enable playlist management.
+7. Choose **Sign in with Google**, then visit the Google verification URL shown by Youtv on another device and enter the displayed code. Youtv keeps polling until Google approves the code or the expiry time returned by Google is reached. This first sign-in requests read-only access. The first time you subscribe/unsubscribe from a channel or create/edit an account playlist, Youtv starts a separate device authorization for `youtube.force-ssl`; approve that request to enable those write actions.
 
 Youtv reads `youtube_api_key` (or `api_key`) from the root of the combined JSON, and reads the OAuth `client_id` and `client_secret` from the root or standard `installed` / `web` object. It does not import a user token. The file is read through Android's Storage Access Framework, so Youtv does not request broad storage permissions.
 
@@ -41,8 +41,8 @@ Youtv uses Google's standard OAuth device flow. The device-code request returns 
 ## Troubleshooting
 
 - `unauthorized_client` / `invalid_client`: confirm this is the TV / limited-input client ID from the same Google Cloud project and that the OAuth audience includes your account.
-- `access_denied`: check that the signed-in account is listed as a test user and accepts the requested scope. Playlist actions require approval of the separate `youtube.force-ssl` request.
-- A 403 / insufficient-permissions response when creating or editing a playlist: confirm both YouTube scopes are configured in Google Cloud, then grant playlist-management access from Youtv. The write permission is required for create/add/remove actions; viewing playlists uses read-only access.
+- `access_denied`: check that the signed-in account is listed as a test user and accepts the requested scope. Subscribe/unsubscribe and playlist writes require approval of the separate `youtube.force-ssl` request.
+- A 403 / insufficient-permissions response when subscribing or editing a playlist: confirm both YouTube scopes are configured in Google Cloud, then grant channel-and-playlist write access from Youtv. The write permission is required for subscribe/unsubscribe and create/add/remove actions; browsing uses read-only access.
 - `API key not valid` / `accessNotConfigured`: confirm the combined JSON contains the right key, YouTube Data API v3 is enabled in its project, API restrictions allow that API, and Application restrictions remain `None` for this app version.
 - `quotaExceeded`: wait for quota reset or review the project's YouTube Data API quota; search requests consume quota.
 - If the device code expires, start sign-in again and enter the new code.
