@@ -443,7 +443,7 @@ final class YouTubeSabrSession {
         segment.bytes.write(payload, 1, incomingBytes);
     }
 
-    private boolean finishMedia(byte[] payload) {
+    private boolean finishMedia(byte[] payload) throws IOException {
         if (payload.length < 1) return false;
         int headerId = payload[0] & 0xff;
         PendingSegment pending = pendingMediaByHeaderId.remove(headerId);
