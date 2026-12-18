@@ -36,7 +36,25 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Assemble debug and release APKs
-        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease
+        shell: bash
+        run: |
+          set +e
+          ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease 2>&1 | tee "$RUNNER_TEMP/youtv-gradle-build.log"
+          build_status=${PIPESTATUS[0]}
+          set -e
+          if [ "$build_status" -ne 0 ]; then
+            while IFS= read -r line; do
+              case "$line" in
+                *" error:"*|e:*|*"Could not resolve"*|*"What went wrong:"*|*"FAILURE:"*)
+                  line=${line//'%'/'%25'}
+                  line=${line//$'\r'/'%0D'}
+                  line=${line//$'\n'/'%0A'}
+                  echo "::error::$line"
+                  ;;
+              esac
+            done < "$RUNNER_TEMP/youtv-gradle-build.log"
+          fi
+          exit "$build_status"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
