@@ -25,7 +25,7 @@ val hasYoutvReleaseSigning = listOf(
 
 android {
     namespace = "com.patrickbuhagiar.youtv"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.patrickbuhagiar.youtv"

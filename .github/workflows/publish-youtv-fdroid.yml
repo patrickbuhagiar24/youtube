@@ -55,7 +55,7 @@ jobs:
         if: steps.signing-secrets.outputs.available == 'true'
         run: |
           yes | sdkmanager --licenses >/dev/null
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
 
       - name: Set up Gradle
         if: steps.signing-secrets.outputs.available == 'true'
@@ -90,7 +90,7 @@ jobs:
           ./gradlew --no-daemon :app:assembleRelease
           apk=app/build/outputs/apk/release/app-release.apk
           test -s "$apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
 
       - name: Generate the signed F-Droid repository index
         if: steps.signing-secrets.outputs.available == 'true'
@@ -111,7 +111,7 @@ jobs:
 
           python3 -m venv "$RUNNER_TEMP/fdroid-venv"
           "$RUNNER_TEMP/fdroid-venv/bin/pip" install --disable-pip-version-check --no-cache-dir 'fdroidserver==2.4.6'
-          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          export PATH="$ANDROID_HOME/build-tools/36.0.0:$PATH"
           export YOUTV_REPO_URL='https://patrickbuhagiar24.github.io/youtube/fdroid/repo'
           export YOUTV_RELEASE_KEY_ALIAS=youtv
           "$RUNNER_TEMP/fdroid-venv/bin/python" - <<'PY'
@@ -124,7 +124,7 @@ jobs:
 
           root = Path(os.environ['FDROID_ROOT'])
           apk = Path('app/build/outputs/apk/release/app-release.apk')
-          aapt = Path(os.environ['ANDROID_HOME']) / 'build-tools' / '35.0.0' / 'aapt'
+          aapt = Path(os.environ['ANDROID_HOME']) / 'build-tools' / '36.0.0' / 'aapt'
           badging = subprocess.check_output([str(aapt), 'dump', 'badging', str(apk)], text=True)
           match = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']*)'", badging, re.MULTILINE)
           if not match or match.group(1) != 'com.patrickbuhagiar.youtv' or not match.group(3):
@@ -162,7 +162,7 @@ jobs:
           PY
 
           cert_report="$RUNNER_TEMP/youtv-cert-report.txt"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > "$cert_report"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" > "$cert_report"
           fingerprint=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$cert_report" | head -n 1 | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')
           [[ "$fingerprint" =~ ^[A-F0-9]{64}$ ]] || { echo 'Could not extract the release certificate SHA-256 fingerprint.' >&2; exit 1; }
           printf '%s\n' "$fingerprint" > "$FDROID_ROOT/repo-key-fingerprint.txt"
