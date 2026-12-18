@@ -12,13 +12,15 @@ IssueTracker: https://github.com/patrickbuhagiar24/youtube/issues
 Name: Youtv
 Summary: Lightweight YouTube player for TV
 Description: |-
-  Search YouTube videos, browse your subscriptions, and play videos with
-  YouTube's official embedded player. Designed for Android TV remotes and
-  low-memory devices such as the Amlogic p291.
+  Search YouTube videos, browse subscriptions and playlists, and play videos
+  natively with AndroidX Media3. Playback resolves progressive, DASH, HLS, or
+  SABR/UMP streams where available; it does not use an IFrame or external player.
+  Designed for Android TV remotes and low-memory devices such as the Amlogic p291.
 
   Requires a YouTube Data API key and a Google OAuth client ID supplied by the
   user. No API key, OAuth secret, analytics SDK, or tracking code is bundled.
-  Google account access is read-only. Playback uses YouTube's network service.
+  Account browsing uses read-only consent; subscription and playlist changes
+  request additional write consent. Playback uses YouTube's network service.
 
 RepoType: git
 Repo: https://github.com/patrickbuhagiar24/youtube.git
