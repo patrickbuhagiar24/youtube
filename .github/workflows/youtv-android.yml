@@ -30,13 +30,38 @@ jobs:
       - name: Install Android SDK platform
         run: |
           yes | sdkmanager --licenses >/dev/null
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
       - name: Assemble debug and release APKs
-        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease
+        shell: bash
+        run: |
+          set +e
+          ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease 2>&1 | tee "$RUNNER_TEMP/youtv-gradle-build.log"
+          build_status=${PIPESTATUS[0]}
+          set -e
+          if [ "$build_status" -ne 0 ]; then
+            in_failure_details=false
+            while IFS= read -r line; do
+              if [[ "$line" == *"What went wrong:"* ]]; then
+                in_failure_details=true
+              fi
+              if [[ "$line" == *"Try:"* || "$line" == *"Get more help"* ]]; then
+                in_failure_details=false
+              fi
+              if [ "$in_failure_details" = true ] || [[ "$line" == *" error:"* \
+                  || "$line" == e:* || "$line" == *"Could not resolve"* \
+                  || "$line" == *"FAILURE:"* ]]; then
+                line=${line//'%'/'%25'}
+                line=${line//$'\r'/'%0D'}
+                line=${line//$'\n'/'%0A'}
+                echo "::error::$line"
+              fi
+            done < "$RUNNER_TEMP/youtv-gradle-build.log"
+          fi
+          exit "$build_status"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7

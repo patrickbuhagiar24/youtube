@@ -20,10 +20,13 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
-import android.webkit.WebChromeClient;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.TrackSelectionParameters;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.ui.PlayerView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -49,6 +52,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import android.util.LruCache;
 
 /** Remote-friendly YouTube search, subscription uploads, local Watch Later, and playback. */
+@UnstableApi
 public final class MainActivity extends Activity {
     private static final int BG = Color.rgb(10, 12, 16);
     private static final int BG_TOP = Color.rgb(18, 23, 32);
@@ -173,13 +177,17 @@ public final class MainActivity extends Activity {
 
     private EditText searchField;
     private TextView settingsMessage;
-    private WebView activeWebView;
+    private ExoPlayer activePlayer;
+    private PlayerView activePlayerView;
+    private TextView playerStatusView;
+    private YouTubeStreamResolver.ResolvedStream resolvedStream;
+    private int playerMaxVideoHeight;
+    private long playerResolutionRequestId;
+    private boolean resumePlaybackOnResume;
     private LinearLayout playerRoot;
     private LinearLayout playerBar;
     private FrameLayout videoSlot;
     private TextView playerSettingsButton;
-    private View customView;
-    private WebChromeClient.CustomViewCallback customViewCallback;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -199,7 +207,10 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (activeWebView != null) activeWebView.onResume();
+        if (resumePlaybackOnResume && screen == Screen.PLAYER && activePlayer != null) {
+            resumePlaybackOnResume = false;
+            activePlayer.play();
+        }
         if (screen == Screen.HOME && lastQuery.isEmpty() && !showingSubscriptions && !browsingSearch
                 && !subscriptionFeedLoading && !subscriptionFeedLoadingMore
                 && subscriptionFeedLoaded && subscriptionFeedError.isEmpty()
@@ -214,14 +225,15 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
-        if (activeWebView != null) activeWebView.onPause();
+        resumePlaybackOnResume = activePlayer != null && activePlayer.getPlayWhenReady();
+        if (resumePlaybackOnResume) activePlayer.pause();
         super.onPause();
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && screen == Screen.PLAYER && activeWebView != null) {
+        if (hasFocus && screen == Screen.PLAYER && activePlayerView != null) {
             enterPlaybackFullscreen();
         }
     }
@@ -233,23 +245,6 @@ public final class MainActivity extends Activity {
             boolean keyDown = event.getAction() == KeyEvent.ACTION_DOWN;
             boolean firstPress = keyDown && event.getRepeatCount() == 0;
             switch (keyCode) {
-                case KeyEvent.KEYCODE_DPAD_LEFT:
-                    if (firstPress) seekPlayback(-10);
-                    return true;
-                case KeyEvent.KEYCODE_DPAD_RIGHT:
-                    if (firstPress) seekPlayback(10);
-                    return true;
-                case KeyEvent.KEYCODE_DPAD_CENTER:
-                case KeyEvent.KEYCODE_ENTER:
-                case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                    if (firstPress) {
-                        if (playerSettingsButton != null && playerSettingsButton.hasFocus()) {
-                            showVideoSettings();
-                        } else {
-                            togglePlayback();
-                        }
-                    }
-                    return true;
                 case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
                     if (firstPress) togglePlayback();
                     return true;
@@ -265,6 +260,34 @@ public final class MainActivity extends Activity {
                     return true;
                 default:
                     break;
+            }
+
+            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
+                    || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                if (playerSettingsButton != null && playerSettingsButton.hasFocus()) {
+                    if (firstPress) showVideoSettings();
+                    return true;
+                }
+            }
+
+            boolean playerControlHasFocus = activePlayerView != null
+                    && activePlayerView.hasFocus() && !activePlayerView.isFocused();
+            if (!playerControlHasFocus) {
+                switch (keyCode) {
+                    case KeyEvent.KEYCODE_DPAD_LEFT:
+                        if (firstPress) seekPlayback(-10);
+                        return true;
+                    case KeyEvent.KEYCODE_DPAD_RIGHT:
+                        if (firstPress) seekPlayback(10);
+                        return true;
+                    case KeyEvent.KEYCODE_DPAD_CENTER:
+                    case KeyEvent.KEYCODE_ENTER:
+                    case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                        if (firstPress) togglePlayback();
+                        return true;
+                    default:
+                        break;
+                }
             }
         }
         return super.dispatchKeyEvent(event);
@@ -355,10 +378,6 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (customView != null) {
-            hideCustomView();
-            return;
-        }
         if (screen == Screen.AUTHORIZATION) {
             authCancelled.set(true);
             playlistAuthorizationAction = null;
@@ -2979,9 +2998,14 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "This video has an invalid ID.", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (activePlayer != null || activePlayerView != null) destroyPlayer();
         screenBeforePlayer = screen;
         screen = Screen.PLAYER;
-        authCancelled.set(false);
+        playerMaxVideoHeight = 0;
+        final long resolutionRequestId = ++playerResolutionRequestId;
+        final String videoId = video.id;
+        final String apiKey = AppPreferences.apiKey(this);
+
         playerRoot = vertical();
         playerRoot.setBackgroundColor(Color.BLACK);
         playerBar = horizontal();
@@ -3008,99 +3032,83 @@ public final class MainActivity extends Activity {
         videoSlot.setBackgroundColor(Color.BLACK);
         playerRoot.addView(videoSlot, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        activeWebView = new WebView(this);
-        activeWebView.setBackgroundColor(Color.BLACK);
-        activeWebView.setFocusable(true);
-        activeWebView.setFocusableInTouchMode(true);
-        WebSettings webSettings = activeWebView.getSettings();
-        webSettings.setJavaScriptEnabled(true);
-        webSettings.setDomStorageEnabled(true);
-        webSettings.setMediaPlaybackRequiresUserGesture(false);
-        webSettings.setSupportZoom(false);
-        webSettings.setBuiltInZoomControls(false);
-        webSettings.setAllowFileAccess(false);
-        webSettings.setAllowContentAccess(false);
-        webSettings.setJavaScriptCanOpenWindowsAutomatically(false);
-        webSettings.setSupportMultipleWindows(false);
-        webSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        if (android.os.Build.VERSION.SDK_INT >= 26) webSettings.setSafeBrowsingEnabled(true);
-        activeWebView.setWebViewClient(new WebViewClient() {
+        activePlayerView = new PlayerView(this);
+        activePlayerView.setBackgroundColor(Color.BLACK);
+        activePlayerView.setUseController(true);
+        activePlayerView.setControllerShowTimeoutMs(5000);
+        activePlayerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
+        activePlayerView.setKeepContentOnPlayerReset(true);
+        activePlayerView.setFocusable(true);
+        activePlayerView.setFocusableInTouchMode(true);
+        videoSlot.addView(activePlayerView, new FrameLayout.LayoutParams(-1, -1));
+
+        activePlayer = new ExoPlayer.Builder(this)
+                .setSeekBackIncrementMs(10_000L)
+                .setSeekForwardIncrementMs(10_000L)
+                .setHandleAudioBecomingNoisy(true)
+                .build();
+        activePlayerView.setPlayer(activePlayer);
+        activePlayer.addListener(new Player.Listener() {
             @Override
-            public void onReceivedError(WebView view, android.webkit.WebResourceRequest request,
-                                        android.webkit.WebResourceError error) {
-                if (request.isForMainFrame()) {
-                    mainHandler.post(() -> Toast.makeText(MainActivity.this,
-                            "Could not load the YouTube player. Check the network and WebView version.",
-                            Toast.LENGTH_LONG).show());
+            public void onPlaybackStateChanged(int playbackState) {
+                if (resolutionRequestId != playerResolutionRequestId || screen != Screen.PLAYER) return;
+                if (playbackState == Player.STATE_READY) {
+                    hidePlayerStatus();
+                } else if (playbackState == Player.STATE_BUFFERING
+                        && activePlayer != null && activePlayer.getCurrentPosition() == 0L) {
+                    setPlayerStatus("Buffering native stream…");
                 }
-            }
-        });
-        activeWebView.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public void onShowCustomView(View view, CustomViewCallback callback) {
-                if (customView != null) {
-                    callback.onCustomViewHidden();
-                    return;
-                }
-                customView = view;
-                customViewCallback = callback;
-                playerBar.setVisibility(View.GONE);
-                videoSlot.removeAllViews();
-                videoSlot.addView(view, new FrameLayout.LayoutParams(-1, -1));
-                enterPlaybackFullscreen();
             }
 
             @Override
-            public void onHideCustomView() {
-                closeCustomView(false);
+            public void onPlayerError(PlaybackException error) {
+                if (resolutionRequestId != playerResolutionRequestId || screen != Screen.PLAYER) return;
+                String detail = error.getMessage();
+                if (detail == null || detail.trim().isEmpty()) detail = error.getErrorCodeName();
+                setPlayerStatus("Native playback failed\n" + detail);
             }
         });
-        videoSlot.addView(activeWebView, new FrameLayout.LayoutParams(-1, -1));
+
+        playerStatusView = text("Resolving a native YouTube stream…", 16, TEXT, true);
+        playerStatusView.setGravity(Gravity.CENTER);
+        playerStatusView.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        playerStatusView.setPadding(dp(28), dp(18), dp(28), dp(18));
+        playerStatusView.setFocusable(false);
+        playerStatusView.setClickable(false);
+        videoSlot.addView(playerStatusView, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+
         playerSettingsButton = button("⚙", SURFACE_ALT, this::showVideoSettings);
         playerSettingsButton.setTextSize(22);
         playerSettingsButton.setContentDescription("Video settings");
         playerSettingsButton.setTag("player-settings");
         addPlayerSettingsButton();
         setContentView(playerRoot);
-        activeWebView.requestFocus(View.FOCUS_DOWN);
+        activePlayerView.requestFocus(View.FOCUS_DOWN);
         enterPlaybackFullscreen();
-        String html = "<!doctype html><html><head>"
-                + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-                + "<meta name=\"referrer\" content=\"strict-origin-when-cross-origin\">"
-                + "<style>html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden}"
-                + "iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style>"
-                + "</head><body><iframe id=\"yt-player\" title=\"YouTube video player\" "
-                + "src=\"https://www.youtube-nocookie.com/embed/" + video.id
-                + "?autoplay=1&amp;controls=1&amp;enablejsapi=1&amp;fs=1&amp;playsinline=0&amp;rel=0"
-                + "&amp;origin=https%3A%2F%2Fwww.youtube-nocookie.com\" "
-                + "allow=\"accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen\" "
-                + "referrerpolicy=\"strict-origin-when-cross-origin\" allowfullscreen></iframe>"
-                + "<script>"
-                + "var youtvPlayer=null,youtvPendingCommands=[];"
-                + "function onYouTubeIframeAPIReady(){try{youtvPlayer=new YT.Player('yt-player',{"
-                + "events:{onReady:function(){var q=youtvPendingCommands.splice(0);"
-                + "for(var i=0;i<q.length;i++)window.youtvRun(q[i]);}}});}catch(e){}}"
-                + "window.youtvRun=function(c){if(!youtvPlayer||!youtvPlayer.getPlayerState){"
-                + "youtvPendingCommands.push(c);return;}"
-                + "if(c.type==='toggle'){if(youtvPlayer.getPlayerState()===1)youtvPlayer.pauseVideo();"
-                + "else youtvPlayer.playVideo();}"
-                + "else if(c.type==='pause'){youtvPlayer.pauseVideo();}"
-                + "else if(c.type==='play'){youtvPlayer.playVideo();}"
-                + "else if(c.type==='seek'){var p=youtvPlayer.getCurrentTime()||0;"
-                + "var d=youtvPlayer.getDuration()||p+c.seconds;"
-                + "youtvPlayer.seekTo(Math.max(0,Math.min(d,p+c.seconds)),true);}"
-                + "else if(c.type==='quality'){youtvPlayer.setPlaybackQuality(c.value);}"
-                + "else if(c.type==='rate'){youtvPlayer.setPlaybackRate(c.value);}};"
-                + "window.youtvSeek=function(s){window.youtvRun({type:'seek',seconds:s});};"
-                + "window.youtvToggle=function(){window.youtvRun({type:'toggle'});};"
-                + "window.youtvPause=function(){window.youtvRun({type:'pause'});};"
-                + "window.youtvPlay=function(){window.youtvRun({type:'play'});};"
-                + "window.youtvSetQuality=function(q){window.youtvRun({type:'quality',value:q});};"
-                + "window.youtvSetRate=function(r){window.youtvRun({type:'rate',value:r});};"
-                + "</script><script src=\"https://www.youtube.com/iframe_api\"></script>"
-                + "</body></html>";
-        activeWebView.loadDataWithBaseURL("https://www.youtube-nocookie.com/", html,
-                "text/html", "UTF-8", null);
+
+        ioExecutor.execute(() -> {
+            YouTubeStreamResolver.ResolvedStream resolved = null;
+            Exception resolutionError = null;
+            try {
+                resolved = YouTubeStreamResolver.resolve(videoId, apiKey);
+            } catch (Exception exception) {
+                resolutionError = exception;
+            }
+            YouTubeStreamResolver.ResolvedStream result = resolved;
+            Exception error = resolutionError;
+            mainHandler.post(() -> {
+                if (isFinishing() || screen != Screen.PLAYER
+                        || playerResolutionRequestId != resolutionRequestId || activePlayer == null) return;
+                if (error != null) {
+                    setPlayerStatus("Could not resolve a native stream.\n" + friendlyError(error));
+                    return;
+                }
+                resolvedStream = result;
+                if (result != null && !result.title.isEmpty()) title.setText(result.title);
+                setPlayerStatus("Starting " + (result == null ? "native playback" : result.sourceSummary()) + "…");
+                prepareResolvedStream(0L, true);
+            });
+        });
     }
 
     private void addPlayerSettingsButton() {
@@ -3126,26 +3134,76 @@ public final class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(0);
     }
 
+    private void prepareResolvedStream(long startPositionMs, boolean playWhenReady) {
+        if (activePlayer == null || resolvedStream == null) return;
+        try {
+            MediaSource mediaSource = YouTubeMediaSourceFactory.create(
+                    resolvedStream, playerMaxVideoHeight);
+            if (resolvedStream.isAdaptiveManifest()) applyTrackSelectionLimit(playerMaxVideoHeight);
+            activePlayer.setMediaSource(mediaSource, Math.max(0L, startPositionMs));
+            activePlayer.prepare();
+            activePlayer.setPlayWhenReady(playWhenReady);
+        } catch (Exception exception) {
+            setPlayerStatus("Could not prepare native playback.\n" + friendlyError(exception));
+        }
+    }
+
+    private void applyTrackSelectionLimit(int maxHeight) {
+        if (activePlayer == null) return;
+        TrackSelectionParameters.Builder parameters = activePlayer.getTrackSelectionParameters().buildUpon();
+        if (maxHeight <= 0) parameters.clearVideoSizeConstraints();
+        else parameters.setMaxVideoSize(Integer.MAX_VALUE, maxHeight);
+        activePlayer.setTrackSelectionParameters(parameters.build());
+    }
+
+    private void setPlaybackQuality(int maxHeight) {
+        playerMaxVideoHeight = Math.max(0, maxHeight);
+        if (activePlayer == null || resolvedStream == null) return;
+        if (resolvedStream.isAdaptiveManifest()) {
+            applyTrackSelectionLimit(playerMaxVideoHeight);
+            return;
+        }
+        long positionMs = Math.max(0L, activePlayer.getCurrentPosition());
+        boolean wasPlaying = activePlayer.getPlayWhenReady();
+        setPlayerStatus("Switching playback quality…");
+        prepareResolvedStream(positionMs, wasPlaying);
+    }
+
     private void seekPlayback(int seconds) {
-        runPlayerJavascript("window.youtvSeek && window.youtvSeek(" + seconds + ");");
+        if (activePlayer == null) return;
+        long position = Math.max(0L, activePlayer.getCurrentPosition() + seconds * 1000L);
+        long duration = activePlayer.getDuration();
+        if (duration >= 0L) position = Math.min(position, duration);
+        activePlayer.seekTo(position);
+        if (activePlayerView != null) activePlayerView.showController();
     }
 
     private void togglePlayback() {
-        runPlayerJavascript("window.youtvToggle && window.youtvToggle();");
+        if (activePlayer == null) return;
+        if (activePlayer.getPlayWhenReady()) activePlayer.pause();
+        else activePlayer.play();
+        if (activePlayerView != null) activePlayerView.showController();
     }
 
     private void setPlaybackPaused(boolean paused) {
-        runPlayerJavascript(paused
-                ? "window.youtvPause && window.youtvPause();"
-                : "window.youtvPlay && window.youtvPlay();");
+        if (activePlayer == null) return;
+        if (paused) activePlayer.pause();
+        else activePlayer.play();
+        if (activePlayerView != null) activePlayerView.showController();
     }
 
-    private void runPlayerJavascript(String script) {
-        if (activeWebView != null) activeWebView.evaluateJavascript(script, null);
+    private void setPlayerStatus(String message) {
+        if (playerStatusView == null) return;
+        playerStatusView.setText(message == null ? "" : message);
+        playerStatusView.setVisibility(View.VISIBLE);
+    }
+
+    private void hidePlayerStatus() {
+        if (playerStatusView != null) playerStatusView.setVisibility(View.GONE);
     }
 
     private void showVideoSettings() {
-        if (screen != Screen.PLAYER || activeWebView == null) return;
+        if (screen != Screen.PLAYER) return;
         String[] settings = {"Playback quality", "Playback speed"};
         new AlertDialog.Builder(this)
                 .setTitle("Video settings")
@@ -3160,12 +3218,10 @@ public final class MainActivity extends Activity {
     private void showPlaybackQualityOptions() {
         String[] labels = {"Auto", "144p", "240p", "360p", "480p", "720p HD",
                 "1080p HD", "1440p", "2160p"};
-        String[] values = {"default", "tiny", "small", "medium", "large", "hd720",
-                "hd1080", "hd1440", "hd2160"};
+        int[] heights = {0, 144, 240, 360, 480, 720, 1080, 1440, 2160};
         new AlertDialog.Builder(this)
                 .setTitle("Playback quality")
-                .setItems(labels, (dialog, index) -> runPlayerJavascript(
-                        "window.youtvSetQuality && window.youtvSetQuality('" + values[index] + "');"))
+                .setItems(labels, (dialog, index) -> setPlaybackQuality(heights[index]))
                 .setNegativeButton("Back", (dialog, which) -> showVideoSettings())
                 .show();
     }
@@ -3176,35 +3232,14 @@ public final class MainActivity extends Activity {
         float[] values = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f};
         new AlertDialog.Builder(this)
                 .setTitle("Playback speed")
-                .setItems(labels, (dialog, index) -> runPlayerJavascript(
-                        "window.youtvSetRate && window.youtvSetRate(" + values[index] + ");"))
+                .setItems(labels, (dialog, index) -> {
+                    if (activePlayer != null) activePlayer.setPlaybackSpeed(values[index]);
+                })
                 .setNegativeButton("Back", (dialog, which) -> showVideoSettings())
                 .show();
     }
 
-    private void hideCustomView() {
-        closeCustomView(true);
-    }
-
-    private void closeCustomView(boolean notifyPage) {
-        if (customView == null) return;
-        if (videoSlot != null) {
-            videoSlot.removeAllViews();
-            if (activeWebView != null) {
-                videoSlot.addView(activeWebView, new FrameLayout.LayoutParams(-1, -1));
-            }
-            addPlayerSettingsButton();
-        }
-        customView = null;
-        WebChromeClient.CustomViewCallback callback = customViewCallback;
-        customViewCallback = null;
-        if (screen == Screen.PLAYER) enterPlaybackFullscreen();
-        else exitPlaybackFullscreen();
-        if (notifyPage && callback != null) callback.onCustomViewHidden();
-    }
-
     private void returnToHome(String message) {
-        if (customView != null) hideCustomView();
         exitPlaybackFullscreen();
         destroyPlayer();
         notice = message;
@@ -3217,20 +3252,24 @@ public final class MainActivity extends Activity {
     }
 
     private void destroyPlayer() {
-        if (activeWebView != null) {
-            activeWebView.stopLoading();
-            activeWebView.loadUrl("about:blank");
-            if (videoSlot != null) videoSlot.removeView(activeWebView);
-            activeWebView.removeAllViews();
-            activeWebView.destroy();
-            activeWebView = null;
+        playerResolutionRequestId++;
+        if (activePlayerView != null) {
+            activePlayerView.setPlayer(null);
+            if (videoSlot != null) videoSlot.removeView(activePlayerView);
+            activePlayerView = null;
         }
+        if (activePlayer != null) {
+            activePlayer.release();
+            activePlayer = null;
+        }
+        resolvedStream = null;
+        playerStatusView = null;
         playerRoot = null;
         playerBar = null;
         videoSlot = null;
         playerSettingsButton = null;
-        customView = null;
-        customViewCallback = null;
+        playerMaxVideoHeight = 0;
+        resumePlaybackOnResume = false;
     }
 
     private String friendlyError(Exception exception) {

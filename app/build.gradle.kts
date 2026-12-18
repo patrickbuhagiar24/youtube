@@ -2,6 +2,14 @@ plugins {
     id("com.android.application")
 }
 
+dependencies {
+    // Keep all AndroidX Media3 artifacts on the same stable release train.
+    implementation("androidx.media3:media3-exoplayer:1.11.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.11.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
+    implementation("androidx.media3:media3-ui:1.11.1")
+}
+
 // Release builds are signed only when the owner supplies a private keystore via
 // local environment variables or GitHub Actions secrets. Never commit the key.
 val youtvReleaseStoreFile = System.getenv("YOUTV_RELEASE_STORE_FILE")
@@ -17,7 +25,7 @@ val hasYoutvReleaseSigning = listOf(
 
 android {
     namespace = "com.patrickbuhagiar.youtv"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.patrickbuhagiar.youtv"
