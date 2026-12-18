@@ -43,15 +43,22 @@ jobs:
           build_status=${PIPESTATUS[0]}
           set -e
           if [ "$build_status" -ne 0 ]; then
+            in_failure_details=false
             while IFS= read -r line; do
-              case "$line" in
-                *" error:"*|e:*|*"Could not resolve"*|*"What went wrong:"*|*"FAILURE:"*)
-                  line=${line//'%'/'%25'}
-                  line=${line//$'\r'/'%0D'}
-                  line=${line//$'\n'/'%0A'}
-                  echo "::error::$line"
-                  ;;
-              esac
+              if [[ "$line" == *"What went wrong:"* ]]; then
+                in_failure_details=true
+              fi
+              if [[ "$line" == *"Try:"* || "$line" == *"Get more help"* ]]; then
+                in_failure_details=false
+              fi
+              if [ "$in_failure_details" = true ] || [[ "$line" == *" error:"* \
+                  || "$line" == e:* || "$line" == *"Could not resolve"* \
+                  || "$line" == *"FAILURE:"* ]]; then
+                line=${line//'%'/'%25'}
+                line=${line//$'\r'/'%0D'}
+                line=${line//$'\n'/'%0A'}
+                echo "::error::$line"
+              fi
             done < "$RUNNER_TEMP/youtv-gradle-build.log"
           fi
           exit "$build_status"
