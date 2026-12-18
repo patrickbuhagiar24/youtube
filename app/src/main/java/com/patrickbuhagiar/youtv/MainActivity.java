@@ -20,13 +20,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
-import androidx.media3.common.PlaybackException;
-import androidx.media3.common.Player;
-import androidx.media3.common.TrackSelectionParameters;
-import androidx.media3.common.util.UnstableApi;
-import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.source.MediaSource;
-import androidx.media3.ui.PlayerView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -35,6 +28,11 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.webkit.CookieManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -52,7 +50,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import android.util.LruCache;
 
 /** Remote-friendly YouTube search, subscription uploads, local Watch Later, and playback. */
-@UnstableApi
 public final class MainActivity extends Activity {
     private static final int BG = Color.rgb(10, 12, 16);
     private static final int BG_TOP = Color.rgb(18, 23, 32);
@@ -177,17 +174,13 @@ public final class MainActivity extends Activity {
 
     private EditText searchField;
     private TextView settingsMessage;
-    private ExoPlayer activePlayer;
-    private PlayerView activePlayerView;
+    private WebView activePlayerView;
     private TextView playerStatusView;
-    private YouTubeStreamResolver.ResolvedStream resolvedStream;
-    private int playerMaxVideoHeight;
-    private long playerResolutionRequestId;
-    private boolean resumePlaybackOnResume;
-    private LinearLayout playerRoot;
-    private LinearLayout playerBar;
+    private FrameLayout playerRoot;
     private FrameLayout videoSlot;
-    private TextView playerSettingsButton;
+    private LinearLayout playerActions;
+    private TextView playerActionsToggle;
+    private boolean playerActionsExpanded;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -207,10 +200,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (resumePlaybackOnResume && screen == Screen.PLAYER && activePlayer != null) {
-            resumePlaybackOnResume = false;
-            activePlayer.play();
-        }
+        if (screen == Screen.PLAYER && activePlayerView != null) activePlayerView.onResume();
         if (screen == Screen.HOME && lastQuery.isEmpty() && !showingSubscriptions && !browsingSearch
                 && !subscriptionFeedLoading && !subscriptionFeedLoadingMore
                 && subscriptionFeedLoaded && subscriptionFeedError.isEmpty()
@@ -225,8 +215,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
-        resumePlaybackOnResume = activePlayer != null && activePlayer.getPlayWhenReady();
-        if (resumePlaybackOnResume) activePlayer.pause();
+        if (activePlayerView != null) activePlayerView.onPause();
         super.onPause();
     }
 
@@ -245,49 +234,21 @@ public final class MainActivity extends Activity {
             boolean keyDown = event.getAction() == KeyEvent.ACTION_DOWN;
             boolean firstPress = keyDown && event.getRepeatCount() == 0;
             switch (keyCode) {
-                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-                    if (firstPress) togglePlayback();
-                    return true;
                 case KeyEvent.KEYCODE_MEDIA_PLAY:
-                    if (firstPress) setPlaybackPaused(false);
+                    if (firstPress) sendIframeCommand("playVideo");
                     return true;
                 case KeyEvent.KEYCODE_MEDIA_PAUSE:
-                    if (firstPress) setPlaybackPaused(true);
+                    if (firstPress) sendIframeCommand("pauseVideo");
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                    if (firstPress) sendIframeCommand("togglePlayback");
                     return true;
                 case KeyEvent.KEYCODE_MENU:
                 case KeyEvent.KEYCODE_SETTINGS:
-                    if (firstPress) showVideoSettings();
+                    if (firstPress) togglePlayerActions();
                     return true;
                 default:
                     break;
-            }
-
-            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
-                    || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
-                if (playerSettingsButton != null && playerSettingsButton.hasFocus()) {
-                    if (firstPress) showVideoSettings();
-                    return true;
-                }
-            }
-
-            boolean playerControlHasFocus = activePlayerView != null
-                    && activePlayerView.hasFocus() && !activePlayerView.isFocused();
-            if (!playerControlHasFocus) {
-                switch (keyCode) {
-                    case KeyEvent.KEYCODE_DPAD_LEFT:
-                        if (firstPress) seekPlayback(-10);
-                        return true;
-                    case KeyEvent.KEYCODE_DPAD_RIGHT:
-                        if (firstPress) seekPlayback(10);
-                        return true;
-                    case KeyEvent.KEYCODE_DPAD_CENTER:
-                    case KeyEvent.KEYCODE_ENTER:
-                    case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                        if (firstPress) togglePlayback();
-                        return true;
-                    default:
-                        break;
-                }
             }
         }
         return super.dispatchKeyEvent(event);
@@ -2998,130 +2959,140 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "This video has an invalid ID.", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (activePlayer != null || activePlayerView != null) destroyPlayer();
+        if (activePlayerView != null) destroyPlayer();
         screenBeforePlayer = screen;
         screen = Screen.PLAYER;
-        playerMaxVideoHeight = 0;
-        final long resolutionRequestId = ++playerResolutionRequestId;
-        final String videoId = video.id;
-        final String apiKey = AppPreferences.apiKey(this);
-
-        playerRoot = vertical();
+        playerActionsExpanded = true;
+        playerRoot = new FrameLayout(this);
         playerRoot.setBackgroundColor(Color.BLACK);
-        playerBar = horizontal();
-        playerBar.setGravity(Gravity.CENTER_VERTICAL);
-        playerBar.setPadding(dp(18), dp(8), dp(18), dp(8));
-        playerBar.setBackgroundColor(BG);
-        String backLabel;
-        if (screenBeforePlayer == Screen.WATCH_LATER) backLabel = "Back to Watch Later";
-        else if (screenBeforePlayer == Screen.PLAYLIST_ITEMS) backLabel = "Back to playlist";
-        else if (screenBeforePlayer == Screen.PLAYLISTS) backLabel = "Back to playlists";
-        else backLabel = "Back to results";
-        playerBar.addView(button(backLabel, SURFACE,
-                () -> returnToHome("Playback closed.")), new LinearLayout.LayoutParams(dp(190), dp(48)));
-        TextView title = text(video.title, 16, TEXT, true);
-        title.setMaxLines(1);
+        LinearLayout playerLayout = horizontal();
+        playerLayout.setGravity(Gravity.CENTER_VERTICAL);
+        playerRoot.addView(playerLayout, new FrameLayout.LayoutParams(-1, -1));
+
+        playerActions = vertical();
+        playerActions.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        playerActions.setPadding(dp(8), dp(12), dp(8), dp(12));
+        playerActions.setBackgroundColor(BG);
+        playerActionsToggle = button("‹  Hide controls", SURFACE_ALT, this::togglePlayerActions);
+        playerActionsToggle.setContentDescription("Hide controls");
+        playerActions.addView(playerActionsToggle,
+                new LinearLayout.LayoutParams(-1, dp(48)));
+        playerActions.addView(button("Back", SURFACE,
+                        () -> returnToHome("Playback closed.")),
+                margins(-1, dp(50), 0, 10, 0, 0));
+        TextView title = text(video.title, 14, TEXT, true);
+        title.setMaxLines(3);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams playerTitleParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
-        playerTitleParams.setMargins(dp(16), 0, 0, 0);
-        playerBar.addView(title, playerTitleParams);
-        playerRoot.addView(playerBar, new LinearLayout.LayoutParams(-1, dp(64)));
-        playerBar.setVisibility(View.GONE);
+        playerActions.addView(title, margins(-1, -2, 0, 12, 0, 0));
+        playerLayout.addView(playerActions,
+                new LinearLayout.LayoutParams(dp(176), -1));
 
-        videoSlot = new FrameLayout(this);
-        videoSlot.setBackgroundColor(Color.BLACK);
-        playerRoot.addView(videoSlot, new LinearLayout.LayoutParams(-1, 0, 1f));
+        FrameLayout videoStage = new FrameLayout(this);
+        playerLayout.addView(videoStage, new LinearLayout.LayoutParams(0, -1, 1f));
+        videoSlot = new AspectRatioFrameLayout(this);
+        videoSlot.setBackground(rounded(SURFACE_ALT, 13, 0, Color.TRANSPARENT));
+        videoSlot.setClipToOutline(true);
+        videoStage.addView(videoSlot, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
 
-        activePlayerView = new PlayerView(this);
-        activePlayerView.setBackgroundColor(Color.BLACK);
-        activePlayerView.setUseController(true);
-        activePlayerView.setControllerShowTimeoutMs(5000);
-        activePlayerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
-        activePlayerView.setKeepContentOnPlayerReset(true);
+        ImageView thumbnail = new ImageView(this);
+        thumbnail.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        thumbnail.setContentDescription("Thumbnail for " + video.title);
+        videoSlot.addView(thumbnail, new FrameLayout.LayoutParams(-1, -1));
+        loadThumbnail(video.thumbnailUrl, thumbnail);
+
+        activePlayerView = new WebView(this);
+        activePlayerView.setBackgroundColor(Color.TRANSPARENT);
         activePlayerView.setFocusable(true);
         activePlayerView.setFocusableInTouchMode(true);
-        videoSlot.addView(activePlayerView, new FrameLayout.LayoutParams(-1, -1));
-
-        activePlayer = new ExoPlayer.Builder(this)
-                .setSeekBackIncrementMs(10_000L)
-                .setSeekForwardIncrementMs(10_000L)
-                .setHandleAudioBecomingNoisy(true)
-                .build();
-        activePlayerView.setPlayer(activePlayer);
-        activePlayer.addListener(new Player.Listener() {
+        android.webkit.WebSettings webSettings = activePlayerView.getSettings();
+        webSettings.setJavaScriptEnabled(true);
+        webSettings.setDomStorageEnabled(true);
+        webSettings.setMediaPlaybackRequiresUserGesture(false);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(activePlayerView, true);
+        activePlayerView.setWebChromeClient(new WebChromeClient());
+        activePlayerView.setWebViewClient(new WebViewClient() {
             @Override
-            public void onPlaybackStateChanged(int playbackState) {
-                if (resolutionRequestId != playerResolutionRequestId || screen != Screen.PLAYER) return;
-                if (playbackState == Player.STATE_READY) {
-                    hidePlayerStatus();
-                } else if (playbackState == Player.STATE_BUFFERING
-                        && activePlayer != null && activePlayer.getCurrentPosition() == 0L) {
-                    setPlayerStatus("Buffering native stream…");
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (!request.isForMainFrame()) return false;
+                String host = request.getUrl().getHost();
+                return host == null || !(host.equals("youtube.com")
+                        || host.endsWith(".youtube.com"));
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (view == activePlayerView) hidePlayerStatus();
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request,
+                                        android.webkit.WebResourceError error) {
+                if (request.isForMainFrame() && view == activePlayerView) {
+                    setPlayerStatus("Could not load the YouTube player. Check your internet connection.");
                 }
             }
-
-            @Override
-            public void onPlayerError(PlaybackException error) {
-                if (resolutionRequestId != playerResolutionRequestId || screen != Screen.PLAYER) return;
-                String detail = error.getMessage();
-                if (detail == null || detail.trim().isEmpty()) detail = error.getErrorCodeName();
-                setPlayerStatus("Native playback failed\n" + detail);
-            }
         });
+        videoSlot.addView(activePlayerView, new FrameLayout.LayoutParams(-1, -1));
 
-        playerStatusView = text("Resolving a native YouTube stream…", 16, TEXT, true);
+        playerStatusView = text("Loading YouTube player…", 16, TEXT, true);
         playerStatusView.setGravity(Gravity.CENTER);
         playerStatusView.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         playerStatusView.setPadding(dp(28), dp(18), dp(28), dp(18));
         playerStatusView.setFocusable(false);
         playerStatusView.setClickable(false);
         videoSlot.addView(playerStatusView, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
-
-        playerSettingsButton = button("⚙", SURFACE_ALT, this::showVideoSettings);
-        playerSettingsButton.setTextSize(22);
-        playerSettingsButton.setContentDescription("Video settings");
-        playerSettingsButton.setTag("player-settings");
-        addPlayerSettingsButton();
         setContentView(playerRoot);
-        activePlayerView.requestFocus(View.FOCUS_DOWN);
+        activePlayerView.requestFocus();
         enterPlaybackFullscreen();
-
-        ioExecutor.execute(() -> {
-            YouTubeStreamResolver.ResolvedStream resolved = null;
-            Exception resolutionError = null;
-            try {
-                resolved = YouTubeStreamResolver.resolve(videoId, apiKey);
-            } catch (Exception exception) {
-                resolutionError = exception;
-            }
-            YouTubeStreamResolver.ResolvedStream result = resolved;
-            Exception error = resolutionError;
-            mainHandler.post(() -> {
-                if (isFinishing() || screen != Screen.PLAYER
-                        || playerResolutionRequestId != resolutionRequestId || activePlayer == null) return;
-                if (error != null) {
-                    setPlayerStatus("Could not resolve a native stream.\n" + friendlyError(error));
-                    return;
-                }
-                resolvedStream = result;
-                if (result != null && !result.title.isEmpty()) title.setText(result.title);
-                setPlayerStatus("Starting " + (result == null ? "native playback" : result.sourceSummary()) + "…");
-                prepareResolvedStream(0L, true);
-            });
-        });
+        activePlayerView.loadDataWithBaseURL("https://www.youtube.com/",
+                iframeHtml(video.id), "text/html", "UTF-8", null);
     }
 
-    private void addPlayerSettingsButton() {
-        if (videoSlot == null || playerSettingsButton == null
-                || playerSettingsButton.getParent() != null) return;
-        FrameLayout.LayoutParams settingsParams = new FrameLayout.LayoutParams(dp(54), dp(54),
-                Gravity.TOP | Gravity.END);
-        settingsParams.setMargins(0, dp(18), dp(18), 0);
-        videoSlot.addView(playerSettingsButton, settingsParams);
+    private String iframeHtml(String videoId) {
+        return "<!doctype html><html><head><meta name=\"viewport\" "
+                + "content=\"width=device-width,initial-scale=1,maximum-scale=1\">"
+                + "<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;"
+                + "background:transparent}#player{position:absolute;inset:0}</style></head>"
+                + "<body><div id=\"player\"></div><script>"
+                + "var youtvPlayer;"
+                + "function onYouTubeIframeAPIReady(){youtvPlayer=new YT.Player('player',{"
+                + "videoId:'" + videoId + "',playerVars:{autoplay:1,controls:1,playsinline:1,"
+                + "rel:0,enablejsapi:1,origin:'https://www.youtube.com'},"
+                + "events:{onReady:function(e){e.target.playVideo();}}});}"
+                + "</script><script src=\"https://www.youtube.com/iframe_api\"></script>"
+                + "</body></html>";
+    }
+
+    private void togglePlayerActions() {
+        if (playerActions == null || playerActionsToggle == null) return;
+        playerActionsExpanded = !playerActionsExpanded;
+        for (int i = 1; i < playerActions.getChildCount(); i++) {
+            playerActions.getChildAt(i).setVisibility(
+                    playerActionsExpanded ? View.VISIBLE : View.GONE);
+        }
+        playerActions.getLayoutParams().width = dp(playerActionsExpanded ? 176 : 64);
+        playerActions.requestLayout();
+        playerActionsToggle.setText(playerActionsExpanded ? "‹  Hide controls" : "☰");
+        playerActionsToggle.setContentDescription(
+                playerActionsExpanded ? "Hide controls" : "Show controls");
+        if (!playerActionsExpanded) playerActionsToggle.requestFocus();
+    }
+
+    private void sendIframeCommand(String command) {
+        if (activePlayerView == null) return;
+        String script;
+        if ("togglePlayback".equals(command)) {
+            script = "if(window.youtvPlayer){var s=youtvPlayer.getPlayerState();"
+                    + "if(s===1)youtvPlayer.pauseVideo();else youtvPlayer.playVideo();}";
+        } else if ("playVideo".equals(command) || "pauseVideo".equals(command)) {
+            script = "if(window.youtvPlayer)youtvPlayer." + command + "();";
+        } else {
+            return;
+        }
+        activePlayerView.evaluateJavascript(script, null);
     }
 
     private void enterPlaybackFullscreen() {
-        if (playerBar != null) playerBar.setVisibility(View.GONE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -3134,64 +3105,6 @@ public final class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(0);
     }
 
-    private void prepareResolvedStream(long startPositionMs, boolean playWhenReady) {
-        if (activePlayer == null || resolvedStream == null) return;
-        try {
-            MediaSource mediaSource = YouTubeMediaSourceFactory.create(
-                    resolvedStream, playerMaxVideoHeight);
-            if (resolvedStream.isAdaptiveManifest()) applyTrackSelectionLimit(playerMaxVideoHeight);
-            activePlayer.setMediaSource(mediaSource, Math.max(0L, startPositionMs));
-            activePlayer.prepare();
-            activePlayer.setPlayWhenReady(playWhenReady);
-        } catch (Exception exception) {
-            setPlayerStatus("Could not prepare native playback.\n" + friendlyError(exception));
-        }
-    }
-
-    private void applyTrackSelectionLimit(int maxHeight) {
-        if (activePlayer == null) return;
-        TrackSelectionParameters.Builder parameters = activePlayer.getTrackSelectionParameters().buildUpon();
-        if (maxHeight <= 0) parameters.clearVideoSizeConstraints();
-        else parameters.setMaxVideoSize(Integer.MAX_VALUE, maxHeight);
-        activePlayer.setTrackSelectionParameters(parameters.build());
-    }
-
-    private void setPlaybackQuality(int maxHeight) {
-        playerMaxVideoHeight = Math.max(0, maxHeight);
-        if (activePlayer == null || resolvedStream == null) return;
-        if (resolvedStream.isAdaptiveManifest()) {
-            applyTrackSelectionLimit(playerMaxVideoHeight);
-            return;
-        }
-        long positionMs = Math.max(0L, activePlayer.getCurrentPosition());
-        boolean wasPlaying = activePlayer.getPlayWhenReady();
-        setPlayerStatus("Switching playback quality…");
-        prepareResolvedStream(positionMs, wasPlaying);
-    }
-
-    private void seekPlayback(int seconds) {
-        if (activePlayer == null) return;
-        long position = Math.max(0L, activePlayer.getCurrentPosition() + seconds * 1000L);
-        long duration = activePlayer.getDuration();
-        if (duration >= 0L) position = Math.min(position, duration);
-        activePlayer.seekTo(position);
-        if (activePlayerView != null) activePlayerView.showController();
-    }
-
-    private void togglePlayback() {
-        if (activePlayer == null) return;
-        if (activePlayer.getPlayWhenReady()) activePlayer.pause();
-        else activePlayer.play();
-        if (activePlayerView != null) activePlayerView.showController();
-    }
-
-    private void setPlaybackPaused(boolean paused) {
-        if (activePlayer == null) return;
-        if (paused) activePlayer.pause();
-        else activePlayer.play();
-        if (activePlayerView != null) activePlayerView.showController();
-    }
-
     private void setPlayerStatus(String message) {
         if (playerStatusView == null) return;
         playerStatusView.setText(message == null ? "" : message);
@@ -3200,43 +3113,6 @@ public final class MainActivity extends Activity {
 
     private void hidePlayerStatus() {
         if (playerStatusView != null) playerStatusView.setVisibility(View.GONE);
-    }
-
-    private void showVideoSettings() {
-        if (screen != Screen.PLAYER) return;
-        String[] settings = {"Playback quality", "Playback speed"};
-        new AlertDialog.Builder(this)
-                .setTitle("Video settings")
-                .setItems(settings, (dialog, index) -> {
-                    if (index == 0) showPlaybackQualityOptions();
-                    else showPlaybackSpeedOptions();
-                })
-                .setNegativeButton("Close", null)
-                .show();
-    }
-
-    private void showPlaybackQualityOptions() {
-        String[] labels = {"Auto", "144p", "240p", "360p", "480p", "720p HD",
-                "1080p HD", "1440p", "2160p"};
-        int[] heights = {0, 144, 240, 360, 480, 720, 1080, 1440, 2160};
-        new AlertDialog.Builder(this)
-                .setTitle("Playback quality")
-                .setItems(labels, (dialog, index) -> setPlaybackQuality(heights[index]))
-                .setNegativeButton("Back", (dialog, which) -> showVideoSettings())
-                .show();
-    }
-
-    private void showPlaybackSpeedOptions() {
-        String[] labels = {"0.25×", "0.5×", "0.75×", "Normal (1×)",
-                "1.25×", "1.5×", "1.75×", "2×"};
-        float[] values = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f};
-        new AlertDialog.Builder(this)
-                .setTitle("Playback speed")
-                .setItems(labels, (dialog, index) -> {
-                    if (activePlayer != null) activePlayer.setPlaybackSpeed(values[index]);
-                })
-                .setNegativeButton("Back", (dialog, which) -> showVideoSettings())
-                .show();
     }
 
     private void returnToHome(String message) {
@@ -3252,24 +3128,20 @@ public final class MainActivity extends Activity {
     }
 
     private void destroyPlayer() {
-        playerResolutionRequestId++;
         if (activePlayerView != null) {
-            activePlayerView.setPlayer(null);
+            activePlayerView.stopLoading();
+            activePlayerView.loadUrl("about:blank");
+            activePlayerView.onPause();
             if (videoSlot != null) videoSlot.removeView(activePlayerView);
+            activePlayerView.destroy();
             activePlayerView = null;
         }
-        if (activePlayer != null) {
-            activePlayer.release();
-            activePlayer = null;
-        }
-        resolvedStream = null;
         playerStatusView = null;
         playerRoot = null;
-        playerBar = null;
         videoSlot = null;
-        playerSettingsButton = null;
-        playerMaxVideoHeight = 0;
-        resumePlaybackOnResume = false;
+        playerActions = null;
+        playerActionsToggle = null;
+        playerActionsExpanded = false;
     }
 
     private String friendlyError(Exception exception) {

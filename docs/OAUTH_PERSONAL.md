@@ -36,7 +36,7 @@ Youtv uses Google's standard OAuth device flow. The device-code request returns 
 
 - In **Testing**, only listed test users can authorize. Google may expire refresh tokens for External apps left in Testing after a limited period (often seven days for sensitive scopes). If sign-in stops refreshing, repeat the device flow. This is Google's testing-mode behavior, not an app data loss issue.
 - Public distribution, a large user audience, or production use may require publishing the consent screen and Google's verification for sensitive scopes. Do not switch to production or request verification just to use the app with one personal account unless your Google Cloud project requires it.
-- YouTube Data API quota and policy requirements still apply. Native playback resolves YouTube player responses into Media3-compatible streams (including SABR/UMP where available); availability and client-side restrictions can change, and Youtv does not fall back to an embedded or external player.
+- YouTube Data API quota and policy requirements still apply. Playback uses YouTube's embedded IFrame player; age, region, account, and embedding restrictions may prevent some videos from playing.
 
 ## Troubleshooting
 
