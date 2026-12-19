@@ -19,8 +19,9 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven(url = "https://maven.mozilla.org/maven2/")
     }
 }
 
-rootProject.name = "TV Player"
+rootProject.name = "YouTV"
 include(":app")

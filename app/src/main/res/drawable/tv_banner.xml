@@ -1,0 +1,19 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <size android:width="320dp" android:height="180dp" />
+            <corners android:radius="12dp" />
+            <gradient
+                android:angle="0"
+                android:startColor="#101A2E"
+                android:centerColor="#192443"
+                android:endColor="#34265C"
+                android:type="linear" />
+        </shape>
+    </item>
+    <item
+        android:drawable="@drawable/youtv_mark"
+        android:gravity="center"
+        android:width="88dp"
+        android:height="88dp" />
+</layer-list>
