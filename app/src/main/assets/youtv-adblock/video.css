@@ -1,0 +1,31 @@
+/* YouTube video-page, player-overlay and feed advertisements */
+ytd-display-ad-renderer,
+ytd-promoted-sparkles-web-renderer,
+ytd-action-companion-ad-renderer,
+ytd-in-feed-ad-layout-renderer,
+ytd-ad-slot-renderer,
+#player-ads,
+#masthead-ad,
+.ytp-ad-module,
+.ytp-ad-overlay-container,
+.ytp-ad-image-overlay,
+.ytp-ad-text-overlay,
+.ytp-ad-preview-container,
+.ytp-ad-message-container,
+.ytp-ad-player-overlay,
+.ytp-suggested-action,
+/* Common display-ad containers used by video portals */
+iframe[src*="doubleclick.net"],
+iframe[src*="googlesyndication.com"],
+.ad-banner,
+.ad-container,
+.ad-slot,
+.advertisement,
+.video-ad,
+.video-advertisement,
+[data-ad-slot],
+[data-adunit] {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}

@@ -11,6 +11,7 @@ import android.util.Base64;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
@@ -23,6 +24,8 @@ import org.mozilla.geckoview.GeckoRuntime;
 import org.mozilla.geckoview.GeckoRuntimeSettings;
 import org.mozilla.geckoview.GeckoSession;
 import org.mozilla.geckoview.GeckoView;
+import org.mozilla.geckoview.WebExtension;
+import org.mozilla.geckoview.WebExtensionController;
 
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -30,11 +33,20 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** A video-first Android TV browser powered by the Gecko browser engine. */
 public class MainActivity extends Activity {
     private static final String PREF_ADBLOCK = "ad_block_enabled";
+    private static final String PREF_ADBLOCK_EXTENSION = "adblock_extension_installed";
+    private static final String ADBLOCK_EXTENSION_URI = "resource://android/assets/youtv-adblock/";
+    private static final String ADBLOCK_EXTENSION_ID = "youtv-video-adblock@youtv.local";
 
     private final AtomicInteger blockedCount = new AtomicInteger(0);
     private EditText addressBar;
     private TextView blockStatus;
     private TextView pageStatus;
+    private TextView goButton;
+    private TextView blockButton;
+    private TextView backButton;
+    private TextView forwardButton;
+    private TextView refreshButton;
+    private TextView homeButton;
     private ProgressBar progressBar;
     private LinearLayout browserRoot;
     private LinearLayout headerBar;
@@ -42,6 +54,10 @@ public class MainActivity extends Activity {
     private GeckoView geckoView;
     private GeckoRuntime geckoRuntime;
     private GeckoSession geckoSession;
+    private WebExtensionController extensionController;
+    private WebExtension adBlockExtension;
+    private boolean extensionBusy;
+    private boolean filterInstallFailed;
     private String homeDataUri;
     private boolean adBlockEnabled;
     private boolean showingHome = true;
@@ -70,25 +86,26 @@ public class MainActivity extends Activity {
         headerBar = new LinearLayout(this);
         headerBar.setOrientation(LinearLayout.HORIZONTAL);
         headerBar.setGravity(Gravity.CENTER_VERTICAL);
-        headerBar.setPadding(dp(22), dp(12), dp(22), dp(8));
-        browserRoot.addView(headerBar, new LinearLayout.LayoutParams(-1, dp(76)));
+        headerBar.setPadding(dp(16), dp(5), dp(16), dp(3));
+        headerBar.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        browserRoot.addView(headerBar, new LinearLayout.LayoutParams(-1, dp(56)));
 
         TextView brandMark = new TextView(this);
         brandMark.setText("▶");
         brandMark.setTextColor(Color.WHITE);
-        brandMark.setTextSize(21);
+        brandMark.setTextSize(18);
         brandMark.setGravity(Gravity.CENTER);
-        brandMark.setBackground(roundRect(0xFF7567F8, dp(16)));
-        headerBar.addView(brandMark, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        brandMark.setBackground(roundRect(0xFF7567F8, dp(11)));
+        headerBar.addView(brandMark, new LinearLayout.LayoutParams(dp(34), dp(34)));
 
         TextView brand = new TextView(this);
         brand.setText("YOUTV");
         brand.setTextColor(Color.WHITE);
-        brand.setTextSize(17);
+        brand.setTextSize(13);
         brand.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         brand.setLetterSpacing(0.12f);
-        LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(dp(93), -2);
-        brandParams.leftMargin = dp(12);
+        LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(dp(62), -2);
+        brandParams.leftMargin = dp(8);
         headerBar.addView(brand, brandParams);
 
         addressBar = new EditText(this);
@@ -96,16 +113,23 @@ public class MainActivity extends Activity {
         addressBar.setTextSize(15);
         addressBar.setHintTextColor(0xFF8D96AB);
         addressBar.setTextColor(Color.WHITE);
-        addressBar.setHint("Cari video di YouTube atau masukkan situs video");
-        addressBar.setPadding(dp(18), 0, dp(14), 0);
+        addressBar.setHint("Cari video / masukkan alamat situs");
+        addressBar.setPadding(dp(14), 0, dp(10), 0);
+        addressBar.setContentDescription("Alamat situs atau pencarian video");
+        addressBar.setId(View.generateViewId());
         addressBar.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         addressBar.setImeOptions(EditorInfo.IME_ACTION_GO);
         addressBar.setSelectAllOnFocus(true);
         addressBar.setBackground(roundRect(0xFF182238, dp(14)));
         addressBar.setFocusable(true);
         addressBar.setFocusableInTouchMode(true);
-        LinearLayout.LayoutParams addressParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
-        addressParams.leftMargin = dp(14);
+        addressBar.setOnFocusChangeListener((v, focused) -> {
+            GradientDrawable background = roundRect(0xFF182238, dp(14));
+            if (focused) background.setStroke(dp(2), 0xFF7567F8);
+            v.setBackground(background);
+        });
+        LinearLayout.LayoutParams addressParams = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        addressParams.leftMargin = dp(10);
         headerBar.addView(addressBar, addressParams);
         addressBar.setOnEditorActionListener((view, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEARCH ||
@@ -116,15 +140,19 @@ public class MainActivity extends Activity {
             return false;
         });
 
-        TextView goButton = makeButton("GO", true);
-        LinearLayout.LayoutParams goParams = new LinearLayout.LayoutParams(dp(62), dp(48));
-        goParams.leftMargin = dp(9);
+        goButton = makeButton("↵", true);
+        goButton.setContentDescription("Buka alamat atau cari");
+        goButton.setId(View.generateViewId());
+        LinearLayout.LayoutParams goParams = new LinearLayout.LayoutParams(dp(42), dp(40));
+        goParams.leftMargin = dp(6);
         headerBar.addView(goButton, goParams);
         goButton.setOnClickListener(v -> navigate(addressBar.getText().toString()));
 
-        TextView blockButton = makeButton("", false);
-        LinearLayout.LayoutParams adParams = new LinearLayout.LayoutParams(dp(138), dp(48));
-        adParams.leftMargin = dp(10);
+        blockButton = makeButton("", false);
+        blockButton.setContentDescription("Aktifkan atau nonaktifkan adblock");
+        blockButton.setId(View.generateViewId());
+        LinearLayout.LayoutParams adParams = new LinearLayout.LayoutParams(dp(92), dp(40));
+        adParams.leftMargin = dp(6);
         headerBar.addView(blockButton, adParams);
         blockButton.setOnClickListener(v -> toggleAdBlock());
         updateBlockButton(blockButton);
@@ -132,17 +160,26 @@ public class MainActivity extends Activity {
         controlsBar = new LinearLayout(this);
         controlsBar.setOrientation(LinearLayout.HORIZONTAL);
         controlsBar.setGravity(Gravity.CENTER_VERTICAL);
-        controlsBar.setPadding(dp(22), 0, dp(22), dp(10));
-        browserRoot.addView(controlsBar, new LinearLayout.LayoutParams(-1, dp(54)));
+        controlsBar.setPadding(dp(16), 0, dp(16), dp(3));
+        controlsBar.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        browserRoot.addView(controlsBar, new LinearLayout.LayoutParams(-1, dp(38)));
 
-        TextView backButton = makeButton("‹", false);
-        TextView forwardButton = makeButton("›", false);
-        TextView refreshButton = makeButton("↻", false);
-        TextView homeButton = makeButton("⌂  Beranda", false);
-        addControl(controlsBar, backButton, dp(52), 0);
-        addControl(controlsBar, forwardButton, dp(52), 8);
-        addControl(controlsBar, refreshButton, dp(52), 8);
-        addControl(controlsBar, homeButton, dp(120), 8);
+        backButton = makeButton("‹", false);
+        forwardButton = makeButton("›", false);
+        refreshButton = makeButton("↻", false);
+        homeButton = makeButton("⌂", false);
+        backButton.setContentDescription("Kembali");
+        forwardButton.setContentDescription("Maju");
+        refreshButton.setContentDescription("Muat ulang");
+        homeButton.setContentDescription("Beranda video");
+        backButton.setId(View.generateViewId());
+        forwardButton.setId(View.generateViewId());
+        refreshButton.setId(View.generateViewId());
+        homeButton.setId(View.generateViewId());
+        addControl(controlsBar, backButton, dp(36), 2);
+        addControl(controlsBar, forwardButton, dp(36), 2);
+        addControl(controlsBar, refreshButton, dp(36), 2);
+        addControl(controlsBar, homeButton, dp(38), 6);
         backButton.setOnClickListener(v -> { if (canGoBack) geckoSession.goBack(); else showHome(); });
         forwardButton.setOnClickListener(v -> { if (canGoForward) geckoSession.goForward(); });
         refreshButton.setOnClickListener(v -> { if (showingHome) showHome(); else geckoSession.reload(); });
@@ -151,14 +188,14 @@ public class MainActivity extends Activity {
         pageStatus = new TextView(this);
         pageStatus.setText("Beranda · Situs video");
         pageStatus.setTextColor(0xFF909AB1);
-        pageStatus.setTextSize(12);
+        pageStatus.setTextSize(11);
         LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(0, -2, 1f);
         statusParams.leftMargin = dp(16);
         controlsBar.addView(pageStatus, statusParams);
 
         blockStatus = new TextView(this);
         blockStatus.setTextColor(0xFF4DE2C5);
-        blockStatus.setTextSize(12);
+        blockStatus.setTextSize(11);
         controlsBar.addView(blockStatus, new LinearLayout.LayoutParams(-2, -2));
         updateBlockStatus();
 
@@ -172,8 +209,31 @@ public class MainActivity extends Activity {
         geckoView = new GeckoView(this);
         geckoView.setFocusable(true);
         geckoView.setFocusableInTouchMode(true);
+        geckoView.setId(View.generateViewId());
         browserRoot.addView(geckoView, new LinearLayout.LayoutParams(-1, 0, 1f));
         geckoView.setSession(geckoSession);
+        geckoView.setNextFocusUpId(addressBar.getId());
+        addressBar.setNextFocusRightId(goButton.getId());
+        addressBar.setNextFocusDownId(geckoView.getId());
+        goButton.setNextFocusLeftId(addressBar.getId());
+        goButton.setNextFocusRightId(blockButton.getId());
+        goButton.setNextFocusDownId(geckoView.getId());
+        blockButton.setNextFocusLeftId(goButton.getId());
+        blockButton.setNextFocusDownId(geckoView.getId());
+        backButton.setNextFocusRightId(forwardButton.getId());
+        forwardButton.setNextFocusLeftId(backButton.getId());
+        forwardButton.setNextFocusRightId(refreshButton.getId());
+        refreshButton.setNextFocusLeftId(forwardButton.getId());
+        refreshButton.setNextFocusRightId(homeButton.getId());
+        homeButton.setNextFocusLeftId(refreshButton.getId());
+        homeButton.setNextFocusRightId(addressBar.getId());
+        addressBar.setNextFocusLeftId(homeButton.getId());
+        blockButton.setNextFocusRightId(backButton.getId());
+        backButton.setNextFocusLeftId(blockButton.getId());
+        backButton.setNextFocusDownId(geckoView.getId());
+        forwardButton.setNextFocusDownId(geckoView.getId());
+        refreshButton.setNextFocusDownId(geckoView.getId());
+        homeButton.setNextFocusDownId(geckoView.getId());
     }
 
     private void createGeckoEngine() {
@@ -193,6 +253,7 @@ public class MainActivity extends Activity {
                 .contentBlocking(contentBlockingSettings)
                 .build();
         geckoRuntime = GeckoRuntime.create(getApplicationContext(), runtimeSettings);
+        extensionController = geckoRuntime.getWebExtensionController();
         geckoSession = new GeckoSession();
         geckoSession.open(geckoRuntime);
         geckoSession.getSettings().setUseTrackingProtection(adBlockEnabled);
@@ -251,10 +312,11 @@ public class MainActivity extends Activity {
                 updateBlockStatus();
             }
         });
+        syncAdBlockExtension();
     }
 
     private void addControl(LinearLayout row, TextView control, int width, int margin) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width, dp(40));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width, dp(32));
         params.rightMargin = dp(margin);
         row.addView(control, params);
     }
@@ -262,11 +324,11 @@ public class MainActivity extends Activity {
     private TextView makeButton(String text, boolean primary) {
         TextView button = new TextView(this);
         button.setText(text);
-        button.setTextSize(14);
+        button.setTextSize(13);
         button.setTextColor(Color.WHITE);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(8), 0, dp(8), 0);
+        button.setPadding(dp(4), 0, dp(4), 0);
         button.setBackground(roundRect(primary ? 0xFF7567F8 : 0xFF182238, dp(12)));
         button.setFocusable(true);
         button.setFocusableInTouchMode(true);
@@ -282,38 +344,102 @@ public class MainActivity extends Activity {
     private void toggleAdBlock() {
         adBlockEnabled = !adBlockEnabled;
         getPreferences(MODE_PRIVATE).edit().putBoolean(PREF_ADBLOCK, adBlockEnabled).apply();
-        if (geckoRuntime != null && geckoSession != null) {
-            ContentBlocking.Settings settings = geckoRuntime.getSettings().getContentBlocking();
-            settings.setCookieBehavior(adBlockEnabled
-                    ? ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS
-                    : ContentBlocking.CookieBehavior.ACCEPT_ALL);
-            settings.setAntiTracking(adBlockEnabled
-                    ? ContentBlocking.AntiTracking.DEFAULT
-                    : ContentBlocking.AntiTracking.NONE);
-            settings.setEnhancedTrackingProtectionLevel(adBlockEnabled
-                    ? ContentBlocking.EtpLevel.DEFAULT
-                    : ContentBlocking.EtpLevel.NONE);
-            geckoSession.getSettings().setUseTrackingProtection(adBlockEnabled);
-            if (!showingHome) geckoSession.reload();
-        }
-        View button = headerBar.getChildAt(headerBar.getChildCount() - 1);
-        updateBlockButton(button);
+        applyTrackingProtection();
+        syncAdBlockExtension();
+        updateBlockButton(blockButton);
         updateBlockStatus();
+        if (!showingHome && geckoSession != null) geckoSession.reload();
+    }
+
+    private void applyTrackingProtection() {
+        if (geckoRuntime == null || geckoSession == null) return;
+        ContentBlocking.Settings settings = geckoRuntime.getSettings().getContentBlocking();
+        settings.setCookieBehavior(adBlockEnabled
+                ? ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS
+                : ContentBlocking.CookieBehavior.ACCEPT_ALL);
+        settings.setAntiTracking(adBlockEnabled
+                ? ContentBlocking.AntiTracking.DEFAULT
+                : ContentBlocking.AntiTracking.NONE);
+        settings.setEnhancedTrackingProtectionLevel(adBlockEnabled
+                ? ContentBlocking.EtpLevel.DEFAULT
+                : ContentBlocking.EtpLevel.NONE);
+        geckoSession.getSettings().setUseTrackingProtection(adBlockEnabled);
+    }
+
+    private void syncAdBlockExtension() {
+        if (extensionController == null || extensionBusy) return;
+        if (adBlockEnabled) {
+            if (adBlockExtension != null) return;
+            extensionBusy = true;
+            filterInstallFailed = false;
+            updateBlockStatus();
+            extensionController.ensureBuiltIn(ADBLOCK_EXTENSION_URI, ADBLOCK_EXTENSION_ID).accept(extension -> {
+                adBlockExtension = extension;
+                getPreferences(MODE_PRIVATE).edit().putBoolean(PREF_ADBLOCK_EXTENSION, true).apply();
+                extensionBusy = false;
+                if (!adBlockEnabled) removeAdBlockExtension(extension);
+                else {
+                    if (!showingHome) geckoSession.reload();
+                    updateBlockStatus();
+                }
+            }, error -> {
+                extensionBusy = false;
+                filterInstallFailed = true;
+                updateBlockStatus();
+            });
+        } else if (adBlockExtension != null) {
+            removeAdBlockExtension(adBlockExtension);
+        } else if (getPreferences(MODE_PRIVATE).getBoolean(PREF_ADBLOCK_EXTENSION, false)) {
+            extensionBusy = true;
+            extensionController.ensureBuiltIn(ADBLOCK_EXTENSION_URI, ADBLOCK_EXTENSION_ID).accept(extension -> {
+                adBlockExtension = extension;
+                extensionBusy = false;
+                removeAdBlockExtension(extension);
+            }, error -> {
+                extensionBusy = false;
+                filterInstallFailed = true;
+                updateBlockStatus();
+            });
+        }
+    }
+
+    private void removeAdBlockExtension(WebExtension extension) {
+        extensionBusy = true;
+        extensionController.uninstall(extension).accept(unused -> {
+            adBlockExtension = null;
+            getPreferences(MODE_PRIVATE).edit().putBoolean(PREF_ADBLOCK_EXTENSION, false).apply();
+            extensionBusy = false;
+            if (adBlockEnabled) syncAdBlockExtension();
+            else if (!showingHome) geckoSession.reload();
+            updateBlockStatus();
+        }, error -> {
+            extensionBusy = false;
+            filterInstallFailed = true;
+            updateBlockStatus();
+        });
     }
 
     private void updateBlockButton(View button) {
         if (button instanceof TextView) {
-            ((TextView) button).setText(adBlockEnabled ? "✦  ADS  ON" : "✦  ADS  OFF");
+            ((TextView) button).setText(adBlockEnabled ? "AD ✓" : "AD OFF");
             ((TextView) button).setTextColor(adBlockEnabled ? 0xFF4DE2C5 : 0xFFB8C0D0);
         }
     }
 
     private void updateBlockStatus() {
-        if (blockStatus != null) {
-            blockStatus.setText(adBlockEnabled
-                    ? "●  Perlindungan aktif · " + blockedCount.get() + " diblokir"
-                    : "○  Perlindungan nonaktif");
-            blockStatus.setTextColor(adBlockEnabled ? 0xFF4DE2C5 : 0xFF909AB1);
+        if (blockStatus == null) return;
+        if (!adBlockEnabled) {
+            blockStatus.setText("Adblock nonaktif");
+            blockStatus.setTextColor(0xFF909AB1);
+        } else if (filterInstallFailed) {
+            blockStatus.setText("ETP aktif · filter video gagal dimuat");
+            blockStatus.setTextColor(0xFFFFC46B);
+        } else if (extensionBusy || adBlockExtension == null) {
+            blockStatus.setText("Memuat filter video…");
+            blockStatus.setTextColor(0xFF4DE2C5);
+        } else {
+            blockStatus.setText("Filter video + ETP · " + blockedCount.get() + " tracker");
+            blockStatus.setTextColor(0xFF4DE2C5);
         }
     }
 
@@ -363,7 +489,7 @@ public class MainActivity extends Activity {
                 card("✦", "Vidio", "Film, serial & olahraga", "https://www.vidio.com") +
                 card("▣", "Netflix", "Perlu dukungan DRM perangkat", "https://www.netflix.com") +
                 "</div><div class='pill'>✦  Pemblokiran pelacak " + (adBlockEnabled ? "aktif" : "nonaktif") + "</div>" +
-                "<div class='hint'>Pilih kartu dengan remote, atau fokuskan kolom alamat untuk mencari video di YouTube.</div></main></body></html>";
+                "<div class='hint'>Remote: arah untuk berpindah, OK untuk memilih · MENU atau tahan ↑ untuk kolom alamat.</div></main></body></html>";
     }
 
     private String card(String icon, String title, String description, String url) {
@@ -398,6 +524,36 @@ public class MainActivity extends Activity {
     private void hideKeyboard() {
         InputMethodManager manager = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         if (manager != null) manager.hideSoftInputFromWindow(addressBar.getWindowToken(), 0);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getKeyCode() == KeyEvent.KEYCODE_MENU) {
+            addressBar.requestFocus();
+            return true;
+        }
+        if (geckoView != null && event.getAction() == KeyEvent.ACTION_DOWN &&
+                event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP && event.getRepeatCount() >= 2 &&
+                geckoView.hasFocus() && !videoFullscreen) {
+            addressBar.requestFocus();
+            return true;
+        }
+        if (geckoView != null && isMediaKey(event.getKeyCode())) {
+            geckoView.dispatchKeyEvent(event);
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private boolean isMediaKey(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_MEDIA_PLAY ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_STOP ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_REWIND ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_NEXT ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS;
     }
 
     @Override

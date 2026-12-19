@@ -1,0 +1,30 @@
+{
+  "manifest_version": 2,
+  "name": "YouTV Video Adblock",
+  "version": "1.0.0",
+  "description": "EasyList and EasyPrivacy filtering with video-site cosmetic rules.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "youtv-video-adblock@youtv.local"
+    }
+  },
+  "permissions": [
+    "webRequest",
+    "webRequestBlocking",
+    "storage",
+    "alarms",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["video.js"],
+      "css": ["video.css"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ]
+}
