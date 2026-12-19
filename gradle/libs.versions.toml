@@ -7,7 +7,6 @@ espressoCore = "3.7.0"
 appcompat = "1.8.0"
 material = "1.14.0"
 geckoview = "162.0.20261204170453"
-kotlin = "2.4.21"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -20,5 +19,4 @@ geckoview = { group = "org.mozilla.geckoview", name = "geckoview", version.ref =
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 
