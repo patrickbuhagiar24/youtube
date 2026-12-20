@@ -15,7 +15,7 @@ import org.mozilla.geckoview.WebExtensionController;
 
 /** Full-screen, YouTube-only TV shell driven by the remote and YouTube's own UI. */
 public class MainActivity extends Activity {
-    private static final String YOUTUBE_TV_URL = "https://www.youtube.com/tv";
+    private static final String YOUTUBE_URL = "https://www.youtube.com/";
     private static final String ADBLOCK_EXTENSION_URI = "resource://android/assets/youtv-adblock/";
     private static final String ADBLOCK_EXTENSION_ID = "youtv-video-adblock@youtv.local";
     private static final String DRAWER_TITLE_MARKER = "__YOUTV_VIDEO_LIST_OPEN__ ";
@@ -58,7 +58,10 @@ public class MainActivity extends Activity {
         setContentView(geckoView);
 
         applyImmersiveMode();
-        installAdBlocker(() -> geckoSession.loadUri(YOUTUBE_TV_URL));
+
+        // Start YouTube immediately; extension installation must not delay the first screen.
+        geckoSession.loadUri(YOUTUBE_URL);
+        installAdBlocker();
     }
 
     private void configureSession() {
@@ -90,17 +93,12 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void installAdBlocker(Runnable afterInstall) {
-        if (extensionController == null) {
-            afterInstall.run();
-            return;
-        }
+    private void installAdBlocker() {
+        if (extensionController == null) return;
         extensionController.ensureBuiltIn(ADBLOCK_EXTENSION_URI, ADBLOCK_EXTENSION_ID).accept(extension -> {
-            // Load YouTube only after the built-in filter extension is ready.
-            afterInstall.run();
+            // YouTube is already loading while the built-in filter extension installs.
         }, error -> {
             // Gecko's built-in Enhanced Tracking Protection remains enabled if filters fail to install.
-            afterInstall.run();
         });
     }
 
