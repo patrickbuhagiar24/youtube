@@ -1,129 +1,141 @@
-const LIST_URLS = [
-  "https://easylist.to/easylist/easylist.txt",
-  "https://easylist.to/easylist/easyprivacy.txt"
-];
-const REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
-const BASE_BLOCKED_HOSTS = [
-  "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-  "adservice.google.com", "adnxs.com", "adsrvr.org", "taboola.com",
-  "outbrain.com", "criteo.com", "scorecardresearch.com", "adform.net",
-  "pubmatic.com", "openx.net", "rubiconproject.com", "yieldmo.com",
-  "smartadserver.com", "moatads.com", "amazon-adsystem.com",
-  "casalemedia.com", "adsafeprotected.com", "advertising.com",
-  "bidswitch.net", "sharethrough.com", "sovrn.com", "lijit.com",
-  "quantserve.com", "hotjar.com", "adroll.com", "teads.tv"
-];
-const PROTECTED_VIDEO_HOSTS = [
-  "youtube.com", "youtube-nocookie.com", "googlevideo.com", "ytimg.com",
-  "twitch.tv", "ttvnw.net", "vimeo.com", "vimeocdn.com",
-  "dailymotion.com", "dmcdn.net", "vidio.com", "netflix.com",
-  "nflxvideo.net", "nflximg.net", "primevideo.com", "amazonvideo.com"
-];
-let blockedHosts = new Set(BASE_BLOCKED_HOSTS);
+(() => {
+  "use strict";
 
-function isAtOrBelow(host, domain) {
-  return host === domain || host.endsWith("." + domain);
-}
-
-function isProtectedVideoHost(host) {
-  return PROTECTED_VIDEO_HOSTS.some((domain) => isAtOrBelow(host, domain));
-}
-
-function parseHostRule(line) {
-  const rule = line.trim();
-  if (!rule || rule.startsWith("!") || rule.startsWith("[") ||
-      rule.startsWith("@@") || rule.includes("##") || rule.includes("#@#")) return null;
-
-  // Host-only network rules are safe to implement without a full ABP parser.
-  // Path, regex, exception and scriptlet syntax is deliberately left to Gecko's ETP.
-  const match = rule.split("$")[0].match(/^\|\|([a-z0-9.-]+)\^$/i);
-  if (!match) return null;
-  const host = match[1].toLowerCase().replace(/^\.+|\.+$/g, "");
-  if (!host || host.includes("..") || isProtectedVideoHost(host)) return null;
-  return host;
-}
-
-function blockedByVideoRule(url) {
-  if (url.hostname === "youtube.com" || url.hostname.endsWith(".youtube.com")) {
-    return url.pathname.startsWith("/pagead/") ||
-      url.pathname.startsWith("/api/stats/ads") ||
-      url.pathname.startsWith("/ptracking");
-  }
-  return false;
-}
-
-function shouldBlock(rawUrl) {
-  let url;
-  try {
-    url = new URL(rawUrl);
-  } catch (_) {
-    return false;
+  const core = globalThis.YouTVFilterCore;
+  if (!core) {
+    console.error("[YouTV Adblock] YouTVFilterCore failed to load.");
+    return;
   }
 
-  const host = url.hostname.toLowerCase();
-  if (blockedByVideoRule(url)) return true;
-  if (isProtectedVideoHost(host)) return false;
+  const LIST_URLS = [
+    "https://easylist.to/easylist/easylist.txt",
+    "https://easylist.to/easylist/easyprivacy.txt"
+  ];
+  const CACHE_SCHEMA_VERSION = 2;
+  const REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
+  const FETCH_TIMEOUT_MS = 15000;
+  const REFRESH_ALARM = "youtv-filter-refresh";
+  const RETRY_ALARM = "youtv-filter-retry";
+  const RETRY_DELAYS_MINUTES = [15, 60];
 
-  let candidate = host;
-  while (candidate) {
-    if (blockedHosts.has(candidate)) return true;
-    const dot = candidate.indexOf(".");
-    if (dot < 0) break;
-    candidate = candidate.slice(dot + 1);
-  }
-  return false;
-}
+  let blockedHosts = new Set(core.BASE_BLOCKED_HOSTS);
+  let allowHosts = new Set();
+  let refreshInFlight = null;
+  let retryAttempt = 0;
 
-browser.webRequest.onBeforeRequest.addListener(
-  (details) => shouldBlock(details.url) ? { cancel: true } : {},
-  { urls: ["<all_urls>"] },
-  ["blocking"]
-);
-
-async function refreshLists() {
-  const updatedHosts = new Set(BASE_BLOCKED_HOSTS);
-  let successfulLists = 0;
-
-  for (const listUrl of LIST_URLS) {
+  async function fetchWithTimeout(url, timeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetch(listUrl, { cache: "no-cache" });
-      if (!response.ok) continue;
-      const text = await response.text();
-      for (const line of text.split(/\r?\n/)) {
-        const host = parseHostRule(line);
-        if (host) updatedHosts.add(host);
+      return await fetch(url, { cache: "no-cache", signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function scheduleRetry() {
+    const delayMinutes = RETRY_DELAYS_MINUTES[Math.min(retryAttempt, RETRY_DELAYS_MINUTES.length - 1)];
+    retryAttempt += 1;
+    browser.alarms.create(RETRY_ALARM, { delayInMinutes: delayMinutes });
+  }
+
+  function clearRetry() {
+    retryAttempt = 0;
+    browser.alarms.clear(RETRY_ALARM);
+  }
+
+  async function performRefresh() {
+    const listTexts = [];
+    for (const listUrl of LIST_URLS) {
+      try {
+        const response = await fetchWithTimeout(listUrl, FETCH_TIMEOUT_MS);
+        if (!response.ok) {
+          console.warn("[YouTV Adblock] Filter list returned HTTP", response.status, listUrl);
+          continue;
+        }
+        listTexts.push(await response.text());
+      } catch (err) {
+        console.warn("[YouTV Adblock] Failed to fetch filter list:", listUrl, err && err.message ? err.message : err);
       }
-      successfulLists++;
-    } catch (_) {
-      // Retain built-in rules and any previously cached list when offline.
+    }
+
+    if (listTexts.length === 0) {
+      scheduleRetry();
+      return;
+    }
+
+    const nextState = core.buildFilterState(listTexts, core.BASE_BLOCKED_HOSTS);
+    blockedHosts = new Set(nextState.blockedHosts);
+    allowHosts = new Set(nextState.allowHosts);
+
+    try {
+      await browser.storage.local.set({
+        easyListSchema: CACHE_SCHEMA_VERSION,
+        easyListHosts: nextState.blockedHosts,
+        easyListAllowHosts: nextState.allowHosts,
+        easyListUpdatedAt: Date.now()
+      });
+    } catch (err) {
+      console.warn("[YouTV Adblock] Failed to persist filter cache:", err && err.message ? err.message : err);
+    }
+
+    if (listTexts.length < LIST_URLS.length) {
+      scheduleRetry();
+    } else {
+      clearRetry();
     }
   }
 
-  if (successfulLists > 0) {
-    blockedHosts = updatedHosts;
-    await browser.storage.local.set({
-      easyListHosts: Array.from(updatedHosts),
-      easyListUpdatedAt: Date.now()
-    });
-  }
-}
-
-async function initializeLists() {
-  try {
-    const saved = await browser.storage.local.get(["easyListHosts", "easyListUpdatedAt"]);
-    if (Array.isArray(saved.easyListHosts)) {
-      blockedHosts = new Set([...BASE_BLOCKED_HOSTS, ...saved.easyListHosts]);
+  function refreshLists() {
+    if (!refreshInFlight) {
+      refreshInFlight = performRefresh().finally(() => {
+        refreshInFlight = null;
+      });
     }
-    if (!saved.easyListUpdatedAt || Date.now() - saved.easyListUpdatedAt > REFRESH_INTERVAL_MS) {
+    return refreshInFlight;
+  }
+
+  async function initializeLists() {
+    try {
+      const saved = await browser.storage.local.get([
+        "easyListSchema",
+        "easyListHosts",
+        "easyListAllowHosts",
+        "easyListUpdatedAt"
+      ]);
+
+      const schemaMatches = saved.easyListSchema === CACHE_SCHEMA_VERSION;
+      if (schemaMatches && Array.isArray(saved.easyListHosts)) {
+        blockedHosts = new Set([...core.BASE_BLOCKED_HOSTS, ...saved.easyListHosts]);
+      }
+      if (schemaMatches && Array.isArray(saved.easyListAllowHosts)) {
+        allowHosts = new Set(saved.easyListAllowHosts);
+      }
+
+      const stale = !schemaMatches ||
+        !saved.easyListUpdatedAt ||
+        Date.now() - saved.easyListUpdatedAt > REFRESH_INTERVAL_MS;
+      if (stale) {
+        await refreshLists();
+      }
+    } catch (err) {
+      console.warn("[YouTV Adblock] Failed to load cached filters:", err && err.message ? err.message : err);
       await refreshLists();
     }
-  } catch (_) {
-    await refreshLists();
   }
-}
 
-browser.alarms.create("youtv-filter-refresh", { periodInMinutes: 1440 });
-browser.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === "youtv-filter-refresh") refreshLists();
-});
-initializeLists();
+  browser.webRequest.onBeforeRequest.addListener(
+    (details) => core.shouldBlockUrl(details.url, blockedHosts, allowHosts) ? { cancel: true } : {},
+    { urls: ["<all_urls>"] },
+    ["blocking"]
+  );
+
+  browser.alarms.create(REFRESH_ALARM, { periodInMinutes: 1440 });
+  browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === REFRESH_ALARM || alarm.name === RETRY_ALARM) {
+      refreshLists();
+    }
+  });
+
+  initializeLists();
+})();

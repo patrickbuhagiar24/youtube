@@ -1,3 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">YouTV</string>
+    <string name="error_title_load">Unable to load YouTube</string>
+    <string name="error_title_crash">Player session stopped</string>
+    <string name="error_message_network">Check your TV internet connection and try again.</string>
+    <string name="error_message_security">A secure connection to this page could not be verified.</string>
+    <string name="error_message_crash">The browser process encountered an error and has been recovered. Select Retry to continue.</string>
+    <string name="error_message_generic">Something went wrong while opening this page. Please try again.</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_home">Back to Home</string>
 </resources>

@@ -1,8 +1,9 @@
 {
   "manifest_version": 2,
-  "name": "YouTV Video Adblock",
-  "version": "1.0.0",
-  "description": "EasyList and EasyPrivacy filtering with video-site cosmetic rules.",
+  "name": "__MSG_extensionName__",
+  "version": "1.1.0",
+  "description": "__MSG_extensionDescription__",
+  "default_locale": "en",
   "browser_specific_settings": {
     "gecko": {
       "id": "youtv-video-adblock@youtv.local"
@@ -13,10 +14,13 @@
     "webRequestBlocking",
     "storage",
     "alarms",
+    "geckoViewAddons",
+    "nativeMessaging",
+    "nativeMessagingFromContent",
     "<all_urls>"
   ],
   "background": {
-    "scripts": ["background.js"]
+    "scripts": ["filter-core.js", "background.js"]
   },
   "content_scripts": [
     {
@@ -26,7 +30,7 @@
         "*://youtube-nocookie.com/*",
         "*://*.youtube-nocookie.com/*"
       ],
-      "js": ["video.js"],
+      "js": ["video-core.js", "video.js"],
       "css": ["video.css"],
       "run_at": "document_start",
       "all_frames": false

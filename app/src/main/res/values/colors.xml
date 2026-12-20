@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="purple_200">#FFBB86FC</color>
-    <color name="purple_500">#FF6200EE</color>
-    <color name="purple_700">#FF3700B3</color>
-    <color name="teal_200">#FF03DAC5</color>
-    <color name="teal_700">#FF018786</color>
-    <color name="black">#FF000000</color>
-    <color name="white">#FFFFFFFF</color>
+    <color name="youtv_bg">#FF0B1020</color>
+    <color name="youtv_surface_elevated">#FF182238</color>
+    <color name="youtv_border">#FF2E3D61</color>
+    <color name="youtv_primary">#FF7567F8</color>
+    <color name="youtv_primary_dark">#FF5548D9</color>
+    <color name="youtv_accent">#FF4DE2C5</color>
+    <color name="youtv_accent_dark">#FF23BFA5</color>
+    <color name="youtv_text">#FFF4F6FF</color>
+    <color name="youtv_muted">#FFAAB4C8</color>
+    <color name="youtv_on_accent">#FF08111F</color>
+    <color name="youtv_white">#FFFFFFFF</color>
 </resources>

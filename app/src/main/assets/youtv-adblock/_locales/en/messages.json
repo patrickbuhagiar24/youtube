@@ -1,0 +1,26 @@
+{
+  "extensionName": {
+    "message": "YouTV Video Adblock"
+  },
+  "extensionDescription": {
+    "message": "EasyList and EasyPrivacy filtering with YouTube cosmetic rules and TV navigation."
+  },
+  "drawerTitle": {
+    "message": "More videos"
+  },
+  "drawerAriaLabel": {
+    "message": "Recommended videos drawer"
+  },
+  "drawerHint": {
+    "message": "▲▼ Select  ·  OK Play  ·  ◀ / Back Close"
+  },
+  "drawerLoading": {
+    "message": "Loading video recommendations…"
+  },
+  "drawerEmpty": {
+    "message": "No video recommendations yet."
+  },
+  "fallbackVideoTitle": {
+    "message": "YouTube video"
+  }
+}

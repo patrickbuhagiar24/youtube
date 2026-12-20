@@ -1,4 +1,6 @@
-/* YouTube ad cards and player ad overlays */
+/* YouTube feed ad cards and non-blocking overlay ads.
+ * Keep .ytp-ad-module and .ytp-ad-player-overlay rendered so YouTube's skip button
+ * remains clickable and ad countdown feedback stays visible if an SSAI ad slips through. */
 ytd-display-ad-renderer,
 ytd-promoted-sparkles-web-renderer,
 ytd-action-companion-ad-renderer,
@@ -6,13 +8,9 @@ ytd-in-feed-ad-layout-renderer,
 ytd-ad-slot-renderer,
 #player-ads,
 #masthead-ad,
-.ytp-ad-module,
 .ytp-ad-overlay-container,
 .ytp-ad-image-overlay,
 .ytp-ad-text-overlay,
-.ytp-ad-preview-container,
-.ytp-ad-message-container,
-.ytp-ad-player-overlay,
 .ytp-suggested-action,
 iframe[src*="doubleclick.net"],
 iframe[src*="googlesyndication.com"] {
@@ -27,64 +25,123 @@ iframe[src*="googlesyndication.com"] {
   top: 0 !important;
   right: 0 !important;
   bottom: 0 !important;
-  width: min(38vw, 620px) !important;
-  min-width: 320px !important;
+  width: min(40vw, 640px) !important;
+  min-width: 340px !important;
   max-height: 100vh !important;
   overflow-y: auto !important;
-  padding: 28px 24px 40px !important;
-  background: rgba(10, 14, 24, 0.97) !important;
+  padding: 28px 24px 44px !important;
+  background: rgba(11, 16, 32, 0.96) !important;
   color: #f4f6ff !important;
   font: 16px/1.35 Arial, sans-serif !important;
-  box-shadow: -18px 0 50px rgba(0, 0, 0, 0.55) !important;
+  box-shadow: -18px 0 52px rgba(0, 0, 0, 0.65) !important;
   box-sizing: border-box !important;
+  scrollbar-color: #4de2c5 #141c30 !important;
 }
 
 #youtv-video-list[hidden] { display: none !important; }
+
+#youtv-video-list .youtv-list-header {
+  margin: 0 0 18px !important;
+  padding-bottom: 14px !important;
+  border-bottom: 1px solid rgba(165, 156, 255, 0.2) !important;
+}
+
 #youtv-video-list .youtv-list-title {
-  margin: 0 0 20px !important;
-  color: #fff !important;
+  margin: 0 0 6px !important;
+  color: #ffffff !important;
   font-size: 24px !important;
   font-weight: 700 !important;
 }
+
+#youtv-video-list .youtv-list-hint {
+  margin: 0 !important;
+  color: #aab4c8 !important;
+  font-size: 13px !important;
+}
+
 #youtv-video-list .youtv-video-item {
   display: flex !important;
   gap: 14px !important;
   align-items: center !important;
-  min-height: 86px !important;
+  min-height: 92px !important;
   margin: 0 0 12px !important;
   padding: 10px !important;
   border: 2px solid transparent !important;
   border-radius: 12px !important;
   color: #f4f6ff !important;
-  background: #182238 !important;
+  background: #162038 !important;
   text-decoration: none !important;
   box-sizing: border-box !important;
+  transition: transform 120ms ease, background-color 120ms ease, border-color 120ms ease !important;
 }
+
 #youtv-video-list .youtv-video-item:focus,
 #youtv-video-list .youtv-video-item:hover {
   outline: none !important;
-  border-color: #8b7eff !important;
-  background: #263454 !important;
-  transform: scale(1.015);
+  border-color: #4de2c5 !important;
+  background: #233357 !important;
+  transform: scale(1.02) !important;
 }
-#youtv-video-list .youtv-video-thumb {
-  width: 150px !important;
-  height: 84px !important;
-  flex: 0 0 150px !important;
+
+#youtv-video-list .youtv-thumb-wrap {
+  position: relative !important;
+  width: 152px !important;
+  height: 86px !important;
+  flex: 0 0 152px !important;
   border-radius: 8px !important;
-  object-fit: cover !important;
+  overflow: hidden !important;
   background: #0b1020 !important;
 }
+
+#youtv-video-list .youtv-video-thumb {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  display: block !important;
+}
+
+#youtv-video-list .youtv-video-duration {
+  position: absolute !important;
+  right: 6px !important;
+  bottom: 6px !important;
+  padding: 2px 6px !important;
+  border-radius: 4px !important;
+  background: rgba(8, 12, 24, 0.88) !important;
+  color: #ffffff !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  line-height: 1.2 !important;
+}
+
+#youtv-video-list .youtv-video-info {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 6px !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+}
+
 #youtv-video-list .youtv-video-title {
   display: -webkit-box !important;
   overflow: hidden !important;
   color: #f4f6ff !important;
-  font-size: 15px !important;
+  font-size: 16px !important;
   font-weight: 600 !important;
+  line-height: 1.3 !important;
   -webkit-box-orient: vertical !important;
-  -webkit-line-clamp: 3 !important;
+  -webkit-line-clamp: 2 !important;
 }
+
+#youtv-video-list .youtv-video-meta {
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  color: #9fb0d1 !important;
+  font-size: 13px !important;
+}
+
 #youtv-video-list .youtv-empty {
   color: #aab4c8 !important;
-  padding: 12px 4px !important;
+  padding: 16px 6px !important;
+  font-size: 15px !important;
 }
