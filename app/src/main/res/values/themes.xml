@@ -1,16 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.TVPlayer" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-        <item name="colorPrimary">#7567F8</item>
-        <item name="colorPrimaryVariant">#5548D9</item>
-        <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorSecondary">#4DE2C5</item>
-        <item name="colorSecondaryVariant">#23BFA5</item>
-        <item name="colorOnSecondary">#08111F</item>
+    <style name="Theme.YouTV" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="colorPrimary">@color/youtv_primary</item>
+        <item name="colorPrimaryVariant">@color/youtv_primary_dark</item>
+        <item name="colorOnPrimary">@color/youtv_white</item>
+        <item name="colorSecondary">@color/youtv_accent</item>
+        <item name="colorSecondaryVariant">@color/youtv_accent_dark</item>
+        <item name="colorOnSecondary">@color/youtv_on_accent</item>
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:statusBarColor">#0B1020</item>
-        <item name="android:navigationBarColor">#0B1020</item>
-        <item name="android:windowBackground">#0B1020</item>
-        <item name="android:colorAccent">#7567F8</item>
+        <item name="android:windowBackground">@color/youtv_bg</item>
+        <item name="android:colorAccent">@color/youtv_primary</item>
     </style>
 </resources>

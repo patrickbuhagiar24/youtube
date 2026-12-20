@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace = "com.patrickbuhagiar.tvplayer"
+    namespace = "com.patrickbuhagiar.youtv"
     compileSdk {
         version = release(37) {
             minorApiLevel = 2
@@ -11,7 +11,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.patrickbuhagiar.tvplayer"
+        applicationId = "com.patrickbuhagiar.youtv"
         minSdk = 28
         targetSdk = 37
         versionCode = 1

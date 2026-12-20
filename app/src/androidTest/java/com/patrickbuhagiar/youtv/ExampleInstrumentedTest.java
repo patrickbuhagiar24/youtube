@@ -1,4 +1,4 @@
-package com.patrickbuhagiar.tvplayer;
+package com.patrickbuhagiar.youtv;
 
 import static org.junit.Assert.assertEquals;
 
@@ -15,6 +15,6 @@ public class ExampleInstrumentedTest {
     @Test
     public void useAppContext() {
         Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        assertEquals("com.patrickbuhagiar.tvplayer", appContext.getPackageName());
+        assertEquals("com.patrickbuhagiar.youtv", appContext.getPackageName());
     }
 }
