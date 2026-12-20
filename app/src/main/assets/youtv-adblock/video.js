@@ -9,9 +9,7 @@
     "ytd-in-feed-ad-layout-renderer",
     "ytd-ad-slot-renderer"
   ].join(",");
-  let observedVideo = null;
   let drawer = null;
-  let playerMode = false;
   let originalDocumentTitle = null;
   const DRAWER_TITLE_MARKER = "__YOUTV_VIDEO_LIST_OPEN__ ";
 
@@ -47,56 +45,8 @@
     return deepFind("#movie_player") || deepFind(".html5-video-player") || getVideo();
   }
 
-  function applyPlayerMode() {
-    const player = getPlayer();
-    const video = getVideo();
-    if (!player || !video) return false;
-
-    playerMode = true;
-    document.documentElement.classList.add("youtv-playback");
-    player.style.setProperty("position", "fixed", "important");
-    player.style.setProperty("inset", "0", "important");
-    player.style.setProperty("width", "100vw", "important");
-    player.style.setProperty("height", "100vh", "important");
-    player.style.setProperty("max-width", "none", "important");
-    player.style.setProperty("margin", "0", "important");
-    player.style.setProperty("z-index", "2147483000", "important");
-    player.style.setProperty("background", "#000", "important");
-    player.setAttribute("tabindex", "-1");
-    video.style.setProperty("width", "100%", "important");
-    video.style.setProperty("height", "100%", "important");
-    video.style.setProperty("object-fit", "contain", "important");
-    return true;
-  }
-
-  function tryNativeFullscreen() {
-    const player = getPlayer();
-    if (!player || document.fullscreenElement) return;
-    try {
-      const request = player.requestFullscreen || player.webkitRequestFullscreen;
-      if (request) {
-        const result = request.call(player);
-        if (result && typeof result.catch === "function") result.catch(() => {});
-      }
-    } catch (_) {
-      // The player remains edge-to-edge using the in-page fullscreen fallback.
-    }
-  }
-
-  function onVideoPlay() {
-    applyPlayerMode();
-    tryNativeFullscreen();
-  }
-
-  function attachVideo() {
-    const video = getVideo();
-    if (!video || video === observedVideo) return;
-    observedVideo = video;
-    video.addEventListener("play", onVideoPlay);
-    video.addEventListener("playing", applyPlayerMode);
-    if (!video.paused) onVideoPlay();
-  }
-
+  // Leave sizing and fullscreen to YouTube's own player. Forcing a fixed-position
+  // video layer can hide GeckoView's decoded video surface on some Android devices.
   function removeAdCards() {
     deepFindAll(AD_SELECTORS).forEach((node) => node.remove());
     const skip = deepFind(".ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button");
@@ -187,17 +137,6 @@
     if (player) player.focus();
   }
 
-  function resetPlayerMode() {
-    document.documentElement.classList.remove("youtv-playback");
-    const player = getPlayer();
-    const video = getVideo();
-    [player, video].filter(Boolean).forEach((element) => {
-      ["position", "inset", "width", "height", "max-width", "margin", "z-index", "background", "object-fit"]
-        .forEach((property) => element.style.removeProperty(property));
-    });
-    playerMode = false;
-  }
-
   function openDrawer() {
     const panel = createDrawer();
     refreshDrawer();
@@ -250,27 +189,13 @@
 
   function routeChanged() {
     const isWatchPage = location.pathname === "/watch" || location.pathname.startsWith("/shorts/");
-    if (!isWatchPage) {
-      closeDrawer();
-      resetPlayerMode();
-    }
-    attachVideo();
+    if (!isWatchPage) closeDrawer();
     removeAdCards();
   }
 
   document.addEventListener("keydown", onRemoteKey, true);
-  document.addEventListener("click", (event) => {
-    const path = typeof event.composedPath === "function" ? event.composedPath() : [event.target];
-    const playControl = path.some((node) => node && node.classList &&
-      (node.classList.contains("ytp-play-button") || node.classList.contains("ytp-large-play-button")));
-    if (playControl) tryNativeFullscreen();
-  }, true);
   document.addEventListener("yt-navigate-finish", routeChanged, true);
   window.addEventListener("popstate", routeChanged, true);
-  window.setInterval(() => {
-    attachVideo();
-    removeAdCards();
-    if (playerMode) applyPlayerMode();
-  }, 1200);
+  window.setInterval(removeAdCards, 1200);
   routeChanged();
 })();
