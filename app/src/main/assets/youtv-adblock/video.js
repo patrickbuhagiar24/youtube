@@ -197,10 +197,17 @@
     if (!root) return;
     domObserver = new MutationObserver((mutations) => {
       if (document.hidden) return;
+      // YouTube mutates the document continuously. Only run the expensive cleanup
+      // query when an inserted element could contain one of our ad renderers.
       for (let i = 0; i < mutations.length; i++) {
-        if (mutations[i].addedNodes && mutations[i].addedNodes.length > 0) {
-          scheduleCleanup();
-          return;
+        const addedNodes = mutations[i].addedNodes;
+        for (let j = 0; j < addedNodes.length; j++) {
+          const node = addedNodes[j];
+          if (node.nodeType !== Node.ELEMENT_NODE) continue;
+          if (node.matches(AD_SELECTORS) || node.querySelector(AD_SELECTORS)) {
+            scheduleCleanup();
+            return;
+          }
         }
       }
     });

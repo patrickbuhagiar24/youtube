@@ -9,6 +9,7 @@ Lightweight **GeckoView**-based Android TV app for watching YouTube full screen 
   - GeckoView Enhanced Tracking Protection (`ACCEPT_NON_TRACKERS` + `EtpLevel.DEFAULT`).
   - Built-in WebExtension (`app/src/main/assets/youtv-adblock`) blocking ad/tracker domains from EasyList & EasyPrivacy with `@@` exception support, 15-second fetch timeouts (`AbortController`), and offline retry backoff.
   - Auto-skips video ads without hiding the skip button or SSAI countdown overlay.
+  - On YouTube pages, DOM cleanup is triggered only by inserted ad-renderer elements rather than every page mutation, reducing background work on low-memory TV boxes.
 - **Video recommendations drawer (`ArrowDown`)**:
   - Active only on `/watch` and `/shorts/` while video is playing (does not interfere with the home feed or search input).
   - Deduplicates recommendations by video ID, excludes the currently playing video, and displays channel name and duration.
