@@ -14,6 +14,11 @@ android {
         applicationId = "com.patrickbuhagiar.youtv"
         minSdk = 28
         targetSdk = 37
+        // Amlogic p291 reports armeabi-v7a despite its 64-bit-capable Cortex-A53 CPU.
+        // Restrict the APK to the ABI the installed Android userspace can actually load.
+        ndk {
+            abiFilters += setOf("armeabi-v7a")
+        }
         versionCode = 1
         versionName = "1.0"
 

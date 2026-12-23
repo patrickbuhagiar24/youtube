@@ -54,6 +54,28 @@ tests/
 
 > **Important:** `WebExtensionController.ensureBuiltIn()` does not reinstall a built-in extension if its `version` in `manifest.json` is unchanged. Always bump `version` when modifying files under `app/src/main/assets/youtv-adblock/`.
 
+## Amlogic p291 compatibility
+
+The supplied Device Info HW report identifies this target as Android 9 / API 28 with the
+`armeabi-v7a` userspace ABI, 1 GB RAM, and OpenGL ES 2.0. The build now packages the
+32-bit ARM ABI explicitly; a 64-bit-capable Cortex-A53 CPU does **not** mean this device
+can load 64-bit-only APKs. The existing `minSdk = 28` matches its reported Android API.
+
+Build the debug APK and install it over ADB (replace the address with the box's LAN IP):
+
+```bash
+./gradlew :app:assembleDebug
+adb connect <device-ip>:5555
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+If wireless ADB is disabled, enable network debugging in the box's developer settings,
+or connect over USB and omit `adb connect`. Launch **YouTV** from the TV launcher after
+installation. The app requires internet access and GeckoView downloads/initializes its
+runtime on first launch. With only 1 GB RAM and an ES 2.0 GPU, performance may be limited;
+close other apps if playback is unstable. YouTube may also change its site requirements
+independently of this app.
+
 ## Build & Testing
 
 ```bash
