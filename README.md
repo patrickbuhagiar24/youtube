@@ -1,53 +1,37 @@
 # YouTV
 
-Lightweight **GeckoView**-based Android TV app for watching YouTube full screen with built-in ad/tracker filtering (`youtv-adblock`) and D-pad remote navigation.
+Minimal **GeckoView**-based Android TV shell for YouTube, tuned for low-memory ARMv7 devices such as the Amlogic p291. The app keeps Google account pages in the in-app session so YouTube sign-in can work, and removes the app's background add-on and tracking-protection work.
 
 ## Features
 
-- **Full-screen TV shell**: Supports the Leanback launcher, modern immersive mode (`WindowInsetsControllerCompat`), remote media keys, and a D-pad-friendly error/recovery overlay when loading fails or the content process stops.
-- **Built-in ad & tracker blocking**:
-  - GeckoView Enhanced Tracking Protection (`ACCEPT_NON_TRACKERS` + `EtpLevel.DEFAULT`).
-  - Built-in WebExtension (`app/src/main/assets/youtv-adblock`) blocking ad/tracker domains from EasyList & EasyPrivacy with `@@` exception support, 15-second fetch timeouts (`AbortController`), and offline retry backoff.
-  - Auto-skips video ads without hiding the skip button or SSAI countdown overlay.
-  - On YouTube pages, DOM cleanup is triggered only by inserted ad-renderer elements rather than every page mutation, reducing background work on low-memory TV boxes.
-- **Video recommendations drawer (`ArrowDown`)**:
-  - Active only on `/watch` and `/shorts/` while video is playing (does not interfere with the home feed or search input).
-  - Deduplicates recommendations by video ID, excludes the currently playing video, and displays channel name and duration.
-  - Uses GeckoView Native Messaging (`youtv`) for JS ↔ Android communication.
+- **YouTube and Google sign-in**: `youtube.com` and the required Google account/consent domains remain in-app; the app does not clear GeckoView cookies between launches.
+- **Lean TV shell**: Leanback launcher, immersive mode, remote media keys, D-pad navigation, and a small error/recovery overlay.
+- **Reduced background work**: No built-in ad-block extension, remote filter-list downloads, recommendation drawer, or custom tracking-protection configuration is initialized. YouTube's own site and video player still require substantial memory and processing; this change reduces app-side overhead, not YouTube's.
 
 ## Remote Controls
 
 | Key | Action |
 |---|---|
-| `ArrowDown` (while playing on `/watch`) | Open the **More videos** drawer |
-| `ArrowUp` / `ArrowDown` (inside drawer) | Move focus through recommended videos |
-| `OK` / `Enter` | Play the focused video |
-| `ArrowLeft` / `Back` (inside drawer) | Close the drawer (`ArrowRight` is consumed to prevent seeking behind the drawer) |
-| `Back` | Close drawer → exit fullscreen → go back → exit app |
+| `OK` / `Enter` | Activate the focused YouTube control |
+| `Back` | Exit fullscreen → go back → exit app |
 | Media keys (`Play/Pause`, `FF`, `RW`, `Next/Prev`) | Forwarded directly to the YouTube player |
 
 ## Development Requirements
 
 - **JDK 25** (matching `gradle/gradle-daemon-jvm.properties`)
 - **Android SDK** `compileSdk 37` (`minorApiLevel = 2`, `minSdk 28`, `targetSdk 37`)
-- **Node.js 22+** (for WebExtension unit tests)
+- **Node.js 22+** (for the retained JavaScript helper unit tests)
 - Network access to Google Maven, Maven Central, and Mozilla Maven (`https://maven.mozilla.org/maven2/`)
 
 ## Project Structure
 
 ```text
 app/src/main/java/com/patrickbuhagiar/youtv/
-  YouTVApplication.java   # Singleton GeckoRuntime & built-in extension setup
-  MainActivity.java       # TV shell, native messaging, error/crash UI, Back & media keys
+  YouTVApplication.java   # Minimal GeckoRuntime holder
+  MainActivity.java       # TV shell, error/crash UI, Back & media keys
   UrlPolicy.java          # Navigation rules (YouTube, Google Sign-In, external links)
 app/src/main/assets/youtv-adblock/
-  manifest.json           # MV2 manifest (bump version whenever assets change!)
-  filter-core.js          # Filter parser & matcher (shared with Node tests)
-  background.js           # EasyList/EasyPrivacy sync & webRequest blocker
-  video-core.js           # URL helpers, recommendation dedupe, D-pad guards (shared with Node tests)
-  video.js                # Lightweight DOM observers, auto-skip, TV drawer & native messaging
-  video.css               # Cosmetic filters & TV drawer styles
-  _locales/en/            # English localization strings
+  # Legacy extension sources retained for helper unit tests; not installed or initialized by the app
 tests/
   filter-core.test.js     # Node unit tests for filter-core.js
   video-core.test.js      # Node unit tests for video-core.js
