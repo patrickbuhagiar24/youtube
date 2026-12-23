@@ -19,14 +19,11 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
-import org.json.JSONException;
-import org.json.JSONObject;
 import org.mozilla.geckoview.AllowOrDeny;
 import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoRuntime;
 import org.mozilla.geckoview.GeckoSession;
 import org.mozilla.geckoview.GeckoView;
-import org.mozilla.geckoview.WebExtension;
 import org.mozilla.geckoview.WebRequestError;
 
 import java.util.List;
@@ -34,10 +31,6 @@ import java.util.List;
 /** Full-screen, YouTube-only TV shell driven by the remote and YouTube's own UI. */
 public class MainActivity extends AppCompatActivity {
     private static final String TAG = "YouTVMainActivity";
-    private static final String MESSAGE_TYPE_DRAWER_STATE = "drawerState";
-    private static final String MESSAGE_TYPE_CLOSE_DRAWER = "closeDrawer";
-
-    private YouTVApplication app;
     private GeckoRuntime geckoRuntime;
     private GeckoView geckoView;
     private GeckoSession geckoSession;
@@ -47,60 +40,15 @@ public class MainActivity extends AppCompatActivity {
     private TextView errorMessage;
     private Button retryButton;
 
-    private WebExtension adBlockerExtension;
-    private WebExtension.Port contentPort;
     private OnBackPressedCallback backPressedCallback;
 
     private boolean canGoBack;
     private boolean videoFullscreen;
-    private boolean recommendationsOpen;
     private boolean errorOverlayVisible;
     private boolean isResumed;
     private boolean needsReloadOnResume;
     private String lastUri = UrlPolicy.YOUTUBE_HOME_URL;
     private String lastFailedUri;
-
-    private final WebExtension.PortDelegate portDelegate = new WebExtension.PortDelegate() {
-        @Override
-        public void onPortMessage(@NonNull Object message, @NonNull WebExtension.Port port) {
-            handleExtensionMessage(message);
-        }
-
-        @Override
-        public void onDisconnect(@NonNull WebExtension.Port port) {
-            if (contentPort == port) {
-                contentPort = null;
-                recommendationsOpen = false;
-                updateBackCallbackState();
-            }
-        }
-    };
-
-    private final WebExtension.MessageDelegate messageDelegate = new WebExtension.MessageDelegate() {
-        @Nullable
-        @Override
-        public GeckoResult<Object> onMessage(
-                @NonNull String nativeApp,
-                @NonNull Object message,
-                @NonNull WebExtension.MessageSender sender) {
-            if (YouTVApplication.NATIVE_APP_NAME.equals(nativeApp)) {
-                handleExtensionMessage(message);
-            }
-            return null;
-        }
-
-        @Override
-        public void onConnect(@NonNull WebExtension.Port port) {
-            if (!YouTVApplication.NATIVE_APP_NAME.equals(port.name)) {
-                return;
-            }
-            if (port.sender.environmentType != WebExtension.MessageSender.ENV_TYPE_CONTENT_SCRIPT) {
-                return;
-            }
-            contentPort = port;
-            contentPort.setDelegate(portDelegate);
-        }
-    };
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -108,8 +56,7 @@ public class MainActivity extends AppCompatActivity {
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         setContentView(R.layout.activity_main);
 
-        app = (YouTVApplication) getApplication();
-        geckoRuntime = app.getGeckoRuntime();
+        geckoRuntime = ((YouTVApplication) getApplication()).getGeckoRuntime();
 
         geckoView = findViewById(R.id.gecko_view);
         loadingIndicator = findViewById(R.id.loading_indicator);
@@ -136,39 +83,20 @@ public class MainActivity extends AppCompatActivity {
         applyImmersiveMode();
         createAndAttachSession();
 
-        // Start YouTube immediately; extension setup must not block first paint.
+        // Keep startup path short: load YouTube immediately without add-on initialization.
         loadUrl(UrlPolicy.YOUTUBE_HOME_URL);
-        app.ensureAdBlockerExtension(extension -> {
-            if (isFinishing() || isDestroyed()) return;
-            adBlockerExtension = extension;
-            bindExtensionMessaging();
-        });
     }
 
     private void createAndAttachSession() {
         releaseCurrentSession();
         geckoSession = new GeckoSession();
         geckoSession.open(geckoRuntime);
-        geckoSession.getSettings().setUseTrackingProtection(true);
         configureSession(geckoSession);
         geckoView.setSession(geckoSession);
-        bindExtensionMessaging();
     }
 
     private void releaseCurrentSession() {
-        if (contentPort != null) {
-            try {
-                contentPort.disconnect();
-            } catch (RuntimeException ignored) {
-                // Port may already be closed after a crash or navigation.
-            }
-            contentPort = null;
-        }
         if (geckoSession != null) {
-            if (adBlockerExtension != null && geckoSession.isOpen()) {
-                geckoSession.getWebExtensionController().setMessageDelegate(
-                        adBlockerExtension, null, YouTVApplication.NATIVE_APP_NAME);
-            }
             if (geckoSession.isOpen()) {
                 geckoSession.close();
             }
@@ -176,14 +104,7 @@ public class MainActivity extends AppCompatActivity {
         }
         canGoBack = false;
         videoFullscreen = false;
-        recommendationsOpen = false;
         updateBackCallbackState();
-    }
-
-    private void bindExtensionMessaging() {
-        if (geckoSession == null || adBlockerExtension == null) return;
-        geckoSession.getWebExtensionController().setMessageDelegate(
-                adBlockerExtension, messageDelegate, YouTVApplication.NATIVE_APP_NAME);
     }
 
     private void configureSession(@NonNull GeckoSession session) {
@@ -289,7 +210,6 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onPageStart(@NonNull GeckoSession s, @NonNull String url) {
                 if (UrlPolicy.isHttpOrHttps(url)) {
-                    recommendationsOpen = false;
                     updateBackCallbackState();
                     hideErrorOverlay();
                     loadingIndicator.setVisibility(View.VISIBLE);
@@ -313,31 +233,6 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    private void handleExtensionMessage(@NonNull Object message) {
-        if (!(message instanceof JSONObject)) return;
-        JSONObject json = (JSONObject) message;
-        String type = json.optString("type", "");
-        if (MESSAGE_TYPE_DRAWER_STATE.equals(type)) {
-            recommendationsOpen = json.optBoolean("open", false);
-            updateBackCallbackState();
-        }
-    }
-
-    private void closeDrawerFromNative() {
-        if (contentPort != null) {
-            try {
-                JSONObject payload = new JSONObject();
-                payload.put("type", MESSAGE_TYPE_CLOSE_DRAWER);
-                contentPort.postMessage(payload);
-                return;
-            } catch (JSONException | RuntimeException err) {
-                Log.w(TAG, "Failed to send closeDrawer message; falling back to Escape key.", err);
-                contentPort = null;
-            }
-        }
-        dispatchEscapeToYouTube();
-    }
-
     private void loadUrl(@NonNull String url) {
         hideErrorOverlay();
         loadingIndicator.setVisibility(View.VISIBLE);
@@ -358,7 +253,6 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showErrorOverlay(@NonNull String title, @NonNull String message) {
-        recommendationsOpen = false;
         if (videoFullscreen && geckoSession != null && geckoSession.isOpen()) {
             geckoSession.exitFullScreen();
         }
@@ -415,7 +309,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void updateBackCallbackState() {
         if (backPressedCallback != null) {
-            backPressedCallback.setEnabled(recommendationsOpen || videoFullscreen || canGoBack);
+            backPressedCallback.setEnabled(videoFullscreen || canGoBack);
         }
     }
 
@@ -437,7 +331,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private boolean shouldInterceptBack() {
-        return recommendationsOpen || videoFullscreen || canGoBack;
+        return videoFullscreen || canGoBack;
     }
 
     private boolean isMediaKey(int keyCode) {
@@ -451,17 +345,7 @@ public class MainActivity extends AppCompatActivity {
                 || keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS;
     }
 
-    private void dispatchEscapeToYouTube() {
-        if (geckoView == null) return;
-        geckoView.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE));
-        geckoView.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE));
-    }
-
     private void handleBackNavigation() {
-        if (recommendationsOpen) {
-            closeDrawerFromNative();
-            return;
-        }
         if (videoFullscreen && geckoSession != null) {
             geckoSession.exitFullScreen();
             videoFullscreen = false;
